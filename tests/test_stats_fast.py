@@ -1,0 +1,35 @@
+"""Catalog stats must never block the dashboard (2026-12-22 timeout)."""
+import os, sys, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("SYNC_OS_DB", "/tmp/sync-os-stats-test.db")
+import sync_os
+
+assert sync_os.VERSION == "0.5.4 Alpha"
+sync_os.load_config = lambda: {"server_url": "https://cardflow-beta-production.up.railway.app",
+                               "device_token": "test-token"}
+calls = []
+def slow_request(server, path, token, method, body, timeout=30):
+    calls.append(path); time.sleep(2)
+    return {"games": [{"game": "Pokemon", "cards": 1}], "overall": {"cards": 1}}
+sync_os._request = slow_request
+sync_os.CATALOG_CACHE.update(at=0, data=None, running=False)
+t = time.time(); r = sync_os.catalog_stats()
+assert time.time() - t < 0.5 and r.get("computing"), r
+t = time.time(); r = sync_os.catalog_stats()
+assert time.time() - t < 0.5, "second call blocked"
+time.sleep(2.3)
+r = sync_os.catalog_stats()
+assert r["games"][0]["game"] == "Pokemon", r
+assert len(calls) == 1, calls
+# Slow CardFlow after good data: keep last good, plain note only if none.
+sync_os._request = lambda *a, **k: (_ for _ in ()).throw(TimeoutError("timed out"))
+sync_os.CATALOG_CACHE["at"] = 0
+r = sync_os.catalog_stats(); assert r["games"], r
+time.sleep(0.3)
+r = sync_os.catalog_stats(); assert r["games"], "last good totals lost"
+sync_os.CATALOG_CACHE.update(at=0, data=None, running=False)
+r = sync_os.catalog_stats(); assert r.get("computing")
+time.sleep(0.3)
+r = sync_os.catalog_stats()
+assert "slow to answer" in r["message"] and "timed out" not in r["message"], r
+print("ALL PASS stats-fast")

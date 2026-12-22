@@ -1,3 +1,7 @@
+# V0.5.4 Alpha — Catalog totals load fast (2026-12-22)
+- Dashboard no longer waits on CardFlow for catalog totals: fetched in background, last good totals kept, plain retry note, auto-retry.
+- CardFlow V0.12.393 caches stats server-side (5 min) and counts in background; poll warms the cache.
+
 # V0.5.3 Alpha — Poll + Magic matching fix (2026-12-22)
 
 - Catalog jobs that carried the full set name now match the TCG feed (name or code, plus group id).
