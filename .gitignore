@@ -1,0 +1,3 @@
+sync_os_config.json
+*.db
+__pycache__/
