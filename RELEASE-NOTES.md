@@ -1,3 +1,8 @@
+# V0.5.17 Alpha — Stability bundle (2026-12-22)
+
+- Claims 2,000 cards/poll, 24 workers, any work -> next chunk immediately, empty queue re-polls in 0.5s.
+- Progress log every 5s with card counts. Server: deep 10k prefill, unique refill cycle (no 10-min stall), stats use import totals for six new games.
+
 # V0.5.16 Alpha — Deadlock watchdog (2026-12-22)
 
 - A hung card lookup can no longer freeze a whole chunk: 120s watchdog flags stuck cards for human check and moves on; progress logged every 15s.

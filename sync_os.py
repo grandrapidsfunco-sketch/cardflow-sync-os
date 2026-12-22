@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.16 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.17 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 import cardflow_live
 import updater
 
-VERSION = "0.5.16 Alpha"
+VERSION = "0.5.17 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -250,7 +250,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.16 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.17 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -266,8 +266,8 @@ def _finish_local(local_id, result):
 
 
 CLAIM = 100         # max jobs claimed per cycle
-CLAIM_CARDS = 1000  # card budget per poll: multiple set jobs up to ~1000 cards
-WORKERS = 16
+CLAIM_CARDS = 2000  # card budget per poll: multiple set jobs up to ~1000 cards
+WORKERS = 24
 CHUNK_TIMEOUT = float(os.environ.get("SYNC_OS_CHUNK_TIMEOUT","120"))  # watchdog per poll chunk        # parallel lookups; external fetches still serialize
                     # behind the 100ms-gap source locks in pricing/catalog
 
@@ -326,7 +326,7 @@ def _lookup_jobs(jobs):
                 results[i]=r; done_n+=1
             except _queue.Empty:
                 pass
-            if done_n<len(tasks) and time.time()-last_log>=15:
+            if done_n<len(tasks) and time.time()-last_log>=5:
                 log("info",f"Working: {done_n}/{len(tasks)} cards checked")
                 last_log=time.time()
             if done_n<len(tasks) and time.time()>=deadline:
@@ -379,7 +379,8 @@ def _poll_live(cfg, server, token):
     handled = 0
     if jobs:
         CONN["status"] = f"Connected to live CardFlow - working on {len(jobs)} jobs"
-        log("info", f"Working on {len(jobs)} jobs from CardFlow")
+        _cards=sum(len((j.get("payload") or {}).get("cards") or []) or 1 for j in jobs)
+        log("info", f"Working on {len(jobs)} jobs ({_cards} cards) from CardFlow")
         done = _lookup_jobs(jobs)
         # Send results in chunks of ~250 cards so a 1000-card poll
         # never exceeds the server request-size limit. Ack is fast
@@ -387,7 +388,7 @@ def _poll_live(cfg, server, token):
         chunks=[];cur=[];cur_cards=0
         for _,r in done:
             n=len((r["result"].get("cards") or [])) or 1
-            if cur and cur_cards+n>250:chunks.append(cur);cur=[];cur_cards=0
+            if cur and cur_cards+n>500:chunks.append(cur);cur=[];cur_cards=0
             cur.append(r);cur_cards+=n
         if cur:chunks.append(cur)
         for ci,chunk in enumerate(chunks):
@@ -457,9 +458,9 @@ def poll_once(cfg=None):
 def cycle_wait(handled):
     # Full chunk -> next chunk immediately, continuous until queue empty.
     # Partial chunk -> 1s (refill may add more). Empty -> idle poll.
-    if handled >= 100: return 0  # full-ish chunk: next poll immediately
+    if handled > 0: return 0  # V0.5.17 any work -> next chunk immediately  # full-ish chunk: next poll immediately
     if handled > 0: return 1
-    return float(os.environ.get("SYNC_OS_POLL_SECONDS", "2"))
+    return 0.5  # V0.5.17 empty queue: refill is immediate server-side, poll again fast
 
 def client_loop(max_cycles=None):
     wait = float(os.environ.get("SYNC_OS_POLL_SECONDS", "5"))
@@ -606,13 +607,13 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.16 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.17 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
 <div class=card><h3>Update</h3>
 <p><small>Checks GitHub for a newer Sync OS. Updating downloads it, backs up this version first, keeps your pairing and card data, and restarts by itself. No more manual ZIP downloads.</small></p>
-<p>You're on <b>V0.5.16 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
+<p>You're on <b>V0.5.17 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
 <button onclick="checkUpdate()">Check for update</button>
 <button class=alt id=upd_btn onclick="applyUpdate()" disabled>Update now</button></div>
 <div class=card><h3>Jobs</h3>

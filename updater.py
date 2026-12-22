@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-click self-update for CardFlow Sync OS (V0.5.16).
+"""One-click self-update for CardFlow Sync OS (V0.5.17).
 
 Dashboard "Update" card -> Check for update -> Update now.
 Downloads the GitHub main ZIP, backs up current code, replaces code files

@@ -17,5 +17,5 @@ sync_os.client_loop(max_cycles=4)
 polls=[c for c in calls if c.endswith("/poll")];results=[c for c in calls if c.endswith("/result")]
 assert len(polls)==4 and len(results)==3,(polls,results)
 assert all(t==45 for p,t in timeouts if p.endswith("/result")),timeouts
-assert sync_os.cycle_wait(100)==0 and sync_os.cycle_wait(37)==1 and sync_os.cycle_wait(0)==2
+assert sync_os.cycle_wait(100)==0 and sync_os.cycle_wait(37)==0 and sync_os.cycle_wait(0)==0.5
 print("4 cycles: 100+100+37 done, 3 bulk results, then idle poll - ALL PASS")

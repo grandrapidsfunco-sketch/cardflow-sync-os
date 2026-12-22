@@ -1,9 +1,9 @@
-"""V0.5.16: hung lookup cannot freeze chunk; set job not stolen; feed single-flight."""
+"""V0.5.17: hung lookup cannot freeze chunk; set job not stolen; feed single-flight."""
 import os,sys,tempfile,time,threading
 sys.path.insert(0,os.path.join(os.path.dirname(__file__),".."))
 os.environ["SYNC_OS_DB"]=tempfile.mktemp(suffix=".db")
 import sync_os, pricing
-assert sync_os.VERSION=="0.5.16 Alpha"
+assert sync_os.VERSION=="0.5.17 Alpha"
 sync_os.CHUNK_TIMEOUT=2
 def fake_lookup(payload,allow_simulated=True):
     if payload.get("name")=="Hang": time.sleep(30)
