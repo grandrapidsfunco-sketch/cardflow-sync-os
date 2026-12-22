@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.8 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.9 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import cardflow_live
 
-VERSION = "0.5.8 Alpha"
+VERSION = "0.5.9 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -198,7 +198,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.8 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.9 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -216,7 +216,7 @@ def _finish_local(local_id, result):
     c.commit(); c.close()
 
 
-CLAIM = 100         # jobs claimed per cycle (V0.5.8, was 25)
+CLAIM = 100         # jobs claimed per cycle (V0.5.9, was 25)
 WORKERS = 16        # parallel lookups; external fetches still serialize
                     # behind the 100ms-gap source locks in pricing/catalog
 
@@ -244,14 +244,21 @@ def _poll_live(cfg, server, token):
         seen.add(job.get("id")); jobs.append(job)
     handled = 0
     if jobs:
+        CONN["status"] = f"Connected to live CardFlow - working on {len(jobs)} jobs"
+        log("info", f"Working on {len(jobs)} jobs from CardFlow")
         with ThreadPoolExecutor(max_workers=WORKERS) as ex:
             done = list(ex.map(_lookup_job, jobs))
         try:
+            # Bulk apply server-side can take a while: wait up to 120s.
+            # NEVER fall back to one-by-one on a timeout (that re-applies
+            # everything and looks idle for minutes).
             _request(server, "/api/sync-os/result", token, "POST",
-                     {"results": [r for _, r in done]})
-        except Exception:
-            for _, r in done:  # older server: one by one
-                _request(server, "/api/sync-os/result", token, "POST", r)
+                     {"results": [r for _, r in done]}, timeout=120)
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404, 405):
+                raise
+            for _, r in done:  # older server without bulk: one by one
+                _request(server, "/api/sync-os/result", token, "POST", r, timeout=60)
         c = db()
         for local_id, r in done:
             c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
@@ -307,15 +314,24 @@ def poll_once(cfg=None):
     return _poll_test(cfg, server, token)
 
 
-def client_loop():
+def cycle_wait(handled):
+    # Full chunk -> next chunk immediately, continuous until queue empty.
+    # Partial chunk -> 1s (refill may add more). Empty -> idle poll.
+    if handled >= CLAIM: return 0
+    if handled > 0: return 1
+    return float(os.environ.get("SYNC_OS_POLL_SECONDS", "2"))
+
+def client_loop(max_cycles=None):
     wait = float(os.environ.get("SYNC_OS_POLL_SECONDS", "5"))
-    while True:
+    cycles = 0
+    while max_cycles is None or cycles < max_cycles:
+        cycles += 1
         cfg = load_config()
         if cfg.get("server_url") and (cfg.get("device_token") or cfg.get("token")):
             live = cfg.get("mode") == "live"
             where = "Live CardFlow" if live else "Test server"
             try:
-                handled = poll_once(cfg); wait = 0 if handled >= CLAIM else float(os.environ.get("SYNC_OS_POLL_SECONDS", "2"))
+                handled = poll_once(cfg); wait = cycle_wait(handled)
             except urllib.error.HTTPError as e:
                 if e.code == 503 and live:
                     CONN["status"] = ("CardFlow Sync OS tables are not set up "
@@ -338,8 +354,8 @@ def client_loop():
                 log("error", "CardFlow was slow to answer - retrying "
                     "automatically, nothing lost" if slow
                     else f"Could not reach CardFlow ({e}) - retrying automatically")
-                wait = min(60, wait * 2)  # back off, never hammer a slow server
-        time.sleep(wait)
+                wait = min(60, max(wait, 2) * 2)  # back off (never 0*2 busy-loop)
+        if max_cycles is None or cycles < max_cycles: time.sleep(wait)
 
 
 CATALOG_CACHE={"at":0,"data":None,"running":False}
@@ -411,7 +427,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.8 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.9 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>

@@ -1,4 +1,4 @@
-"""V0.5.8 speed: claim 100, 16 parallel, parallel lookup, one bulk result request."""
+"""V0.5.9 speed: claim 100, 16 parallel, parallel lookup, one bulk result request."""
 import os, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ["SYNC_OS_DB"] = tempfile.mktemp(suffix=".db")

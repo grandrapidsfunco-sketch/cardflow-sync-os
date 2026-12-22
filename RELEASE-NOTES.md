@@ -1,3 +1,9 @@
+# V0.5.9 Alpha — continuous chunks (2026-12-22)
+
+- Fix idle after one 100 chunk: bulk result waits 120s, never retries one-by-one on timeout.
+- Full chunk polls next chunk immediately until queue empty; dashboard shows Working on N jobs.
+- CardFlow V0.12.400 applies bulk catalog writes in parallel and refills after each result.
+
 # V0.5.8 Alpha — 100 at a time (2026-12-22)
 - Claims 100 jobs per cycle, looks up 16 at a time, sends all results in one bulk request.
 - External source rate-limit locks unchanged (100ms gap); parallelism speeds local/cache work.
