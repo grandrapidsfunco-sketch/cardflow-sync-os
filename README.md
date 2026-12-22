@@ -17,24 +17,19 @@ writes, no scraping, no marketplace changes.
 double-click `start-test-server.bat`, type an admin key you make up
 (long/random, remember it), keep the window open.
 
-**Window 2 — register this computer once, then run Sync OS:**
-```
-python register_device.py --server http://localhost:8766 --name Dustin-PC
-python sync_os.py
-```
-Registration asks for the same admin key (hidden typing) and saves this
-device's own token in `sync_os_config.json`. **Keep that file private — never
-share it or put it on GitHub.** The admin key is not saved on the device.
+**Window 2 — double-click `setup-and-start.bat`.** That's it, no typing
+commands. First time only, it registers this computer (type the same admin
+key, typing is hidden — normal) and saves this device's own token in
+`sync_os_config.json`. **Keep that file private — never share it or put it
+on GitHub.** The admin key is not saved on the device. Every time after
+that, the same button just starts Sync OS. Keep the window open.
 
 Open http://localhost:8765 — plain dashboard: jobs waiting / done / failed,
 connection status, last sync, recent jobs, activity. No raw code block.
 
-Send a test job (Window 3):
-```
-python submit_test_job.py Pokemon Pikachu 049/198
-```
-It asks for the admin key. Within a few seconds Sync OS picks the job up,
-processes it (simulated catalog), and sends the result back.
+Send a test job: double-click **`submit-test-job.bat`** (asks for the admin
+key). Within a few seconds Sync OS picks the job up, processes it
+(simulated catalog), and sends the result back.
 
 Phase 1 still works too: **Add simulated jobs** on the dashboard.
 
