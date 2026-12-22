@@ -1,3 +1,16 @@
+# V0.3.0 Alpha — Phase 3: first real catalog source (2026-12-22)
+
+- Scryfall API for Magic: exact name + set code + collector number + finish.
+- Local catalog cache (SQLite): verified printings reused, never refetched.
+  Printings separate by finish. Conflicts flagged, cached value kept.
+- Unknown card / wrong name / unavailable finish: honest not-found/conflict,
+  no substitute, nothing invented. No prices in this phase.
+- Rate limit honored (100ms gap, identifying User-Agent, stop on 429).
+  Images: URL reference + rights status only. See SOURCE-REGISTRY.md.
+- Other games still simulated and labeled. One-click start unchanged.
+- Update: download ZIP from GitHub, replace files, double-click
+  START-CARDFLOW-SYNC-OS.bat. Rollback: delete folder; production untouched.
+
 # Release Notes — V0.2.1 Alpha (Phase 2, one-click start)
 - **No more admin key to invent/remember/type.** Double-click
   `START-CARDFLOW-SYNC-OS.bat`: it generates a private local test key file

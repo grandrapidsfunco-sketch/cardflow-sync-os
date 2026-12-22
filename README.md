@@ -1,9 +1,11 @@
-# CardFlow Sync OS — V0.2.1 Alpha (Phase 2)
+# CardFlow Sync OS — V0.3.0 Alpha (Phase 3)
 
-Phase 2 test connection. Sync OS on your computer talks to an **isolated test
-queue server** (simulated cloud) using its own revocable device token.
-**Not connected to live CardFlow.** No production database writes, no
-scraping, no marketplace changes.
+**Magic cards are real now.** A Magic job (exact name + set code + collector
+number + finish) is looked up on the **Scryfall API** and saved in a local
+catalog on this computer, so the same card is never fetched twice. Pokémon /
+Yu-Gi-Oh / One Piece are still simulated and labeled that way. Still **not
+connected to live CardFlow** — jobs come from the isolated test queue.
+No prices yet (Phase 4), no production database writes, no scraping.
 
 ## Start it (Windows) — one double-click, no keys to type
 1. Download the ZIP (GitHub green **Code** → **Download ZIP**) and unzip it.
@@ -22,9 +24,11 @@ If an old test server window is still open from the earlier setup, it says
 so in plain words — close the old black windows and double-click again.
 
 Send a test job: double-click **`submit-test-job.bat`** (no key to type).
-Within a few seconds Sync OS picks it up, processes it (simulated catalog),
-and sends the result back. Phase 1 still works too: **Add simulated jobs**
-on the dashboard.
+It sends a real Magic job — Lightning Bolt, Magic 2010 (M10) #146 — and
+within a few seconds the dashboard shows it found via Scryfall. Send it
+again and it answers from the local catalog instantly, no new lookup.
+**Add simulated jobs** on the dashboard still works too (its Magic job is
+real now; the Pokémon ones are simulated).
 
 Python must be installed once (python.org, check **"Add python.exe to
 PATH"**). Nothing else to install.
@@ -49,6 +53,7 @@ PATH"**). Nothing else to install.
 python tests\test_phase1.py
 python tests\test_phase2.py
 python tests\test_start_all.py
+python tests\test_phase3.py
 ```
 One-click start: key file generated/reused, full start with zero input,
 second run reuses everything, test job roundtrip, rejected token
@@ -59,8 +64,11 @@ Close the minimized background windows, delete the folder. Production
 CardFlow was never touched.
 
 ## Honest status
-Pass (simulated): one-click start, device registration/token/revoke,
-authenticated submit/poll/result/heartbeat, dedupe, plain dashboard,
-Phase 1 queue intact.
+Pass: one-click start, device registration/token/revoke, dedupe, plain
+dashboard, Phase 1 queue intact. **Real:** Scryfall Magic catalog — exact
+printing lookup live-verified (Lightning Bolt M10 #146, foil + non-foil as
+separate printings), local cache reuse, conflicts flagged not overwritten,
+unknown = not found, nothing invented. Terms/rate limits in
+`SOURCE-REGISTRY.md`; images are URL references only, never downloaded.
 Not done: production CardFlow integration (needs Dustin to approve a deploy
-+ the SQL), real catalog/pricing sources (Phase 3/4), AI, 24–48h run.
++ the SQL), pricing (Phase 4), other games' real sources, AI, 24–48h run.

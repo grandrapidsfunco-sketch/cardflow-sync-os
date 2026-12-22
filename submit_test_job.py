@@ -5,7 +5,7 @@ Admin key from env, local_test_key.txt (one-click start), or hidden prompt.
 """
 import getpass, json, os, sys, urllib.request
 server = os.environ.get("SYNC_OS_TEST_SERVER", "http://localhost:8766")
-game, name, number = (sys.argv[1:4] + ["Pokemon", "Pikachu", "049/198"])[:3]
+game, name, number, set_code, finish = (sys.argv[1:6] + ["Pokemon", "Pikachu", "049/198", "", "nonfoil"])[:5]
 key = os.environ.get("SYNC_OS_TEST_ADMIN_KEY")
 if not key:
     _kf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local_test_key.txt")
@@ -14,7 +14,7 @@ if not key:
 if not key:
     key = getpass.getpass("Admin key (hidden): ")
 req = urllib.request.Request(server.rstrip("/") + "/api/jobs", method="POST",
-    data=json.dumps({"payload": {"game": game, "name": name, "number": number}, "priority": 1}).encode())
+    data=json.dumps({"payload": {"game": game, "name": name, "number": number, "set_code": set_code, "finish": finish}, "priority": 1}).encode())
 req.add_header("Content-Type", "application/json"); req.add_header("X-Admin-Key", key)
 with urllib.request.urlopen(req, timeout=10) as r:
     print(r.read().decode())

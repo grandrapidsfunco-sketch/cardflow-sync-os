@@ -1,0 +1,31 @@
+{
+ "id": "435589bb-27c6-4a6d-9d63-394d5092b9d8",
+ "oracle_id": "4457ed35-7c10-48c8-9776-456485fdf070",
+ "tcgplayer_id": 32656,
+ "name": "Lightning Bolt",
+ "set": "m10",
+ "set_name": "Magic 2010",
+ "collector_number": "146",
+ "finishes": [
+  "nonfoil",
+  "foil"
+ ],
+ "rarity": "common",
+ "released_at": "2009-07-17",
+ "lang": "en",
+ "scryfall_uri": "https://scryfall.com/card/m10/146/lightning-bolt?utm_source=api",
+ "image_uris": {
+  "small": "https://cards.scryfall.io/small/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.jpg?1783942371",
+  "normal": "https://cards.scryfall.io/normal/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.jpg?1783942371",
+  "large": "https://cards.scryfall.io/large/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.jpg?1783942371",
+  "png": "https://cards.scryfall.io/png/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.png?1783942371",
+  "art_crop": "https://cards.scryfall.io/art_crop/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.jpg?1783942371",
+  "border_crop": "https://cards.scryfall.io/border_crop/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.jpg?1783942371",
+  "thumb": "https://cards.scryfall.io/thumb/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.webp?1783942371",
+  "grid": "https://cards.scryfall.io/grid/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.webp?1783942371",
+  "display": "https://cards.scryfall.io/display/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.webp?1783942371",
+  "art": "https://cards.scryfall.io/art/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.webp?1783942371",
+  "crop": "https://cards.scryfall.io/crop/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.webp?1783942371",
+  "jpeg": "https://cards.scryfall.io/normal/front/4/3/435589bb-27c6-4a6d-9d63-394d5092b9d8.jpg?1783942371"
+ }
+}
