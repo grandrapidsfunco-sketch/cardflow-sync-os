@@ -46,7 +46,15 @@ def _fetch(url, timeout=30):
 
 def check_latest(fetch=_fetch):
     """Return {current, latest, update_available} or raise on network error."""
-    latest = parse_version(fetch(RAW_VERSION_URL).decode("utf-8", "replace"))
+    try:
+        raw = fetch(RAW_VERSION_URL)
+    except Exception as e:
+        if "404" in str(e):
+            raise ValueError("GitHub would not share the update (the code "
+                             "repository is private). Make it public or "
+                             "download the ZIP manually this time.")
+        raise ValueError(f"Could not reach GitHub: {e}")
+    latest = parse_version(raw.decode("utf-8", "replace"))
     if not latest:
         raise ValueError("Could not read the latest version from GitHub.")
     cur = current_version()
