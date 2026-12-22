@@ -1,3 +1,9 @@
+# V0.5.13 Alpha — Jobs tab: jobs + cards (2026-12-22)
+
+- Dashboard Jobs section: Jobs waiting, Jobs done, Cards waiting (inside those jobs), Total cards processed.
+- One job can be a whole set; cards count every card inside. Totals saved on the PC, keep counting across restarts.
+- Recent jobs label set jobs with set name + card count.
+
 # V0.5.12 Alpha — Set-level jobs (2026-12-22)
 
 Whole set in one job (up to 200 gap cards), matched from cached feed, one bulk result. Ambiguous cards flagged human-check. Per-card jobs unchanged.

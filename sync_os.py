@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.12 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.13 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import cardflow_live
 
-VERSION = "0.5.12 Alpha"
+VERSION = "0.5.13 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -102,6 +102,51 @@ def set_state(mode):
     c.commit(); c.close(); log("info", f"Processing {mode}")
 
 
+def _payload_cards(payload):
+    try:
+        p=json.loads(payload) if isinstance(payload,str) else (payload or {})
+    except Exception:
+        return 1
+    if p.get("kind")=="set":
+        return len(p.get("cards") or [])
+    return 1
+
+def _cards_in(c,statuses):
+    q="SELECT payload FROM jobs WHERE status IN (%s)"%",".join("?"*len(statuses))
+    return sum(_payload_cards(r["payload"]) for r in c.execute(q,statuses))
+
+def job_counters(c):
+    """Jobs + cards, persisted. Cards processed is a running total in
+    the state table (seeded once from done jobs) so it survives
+    restarts and never resets when the dashboard reloads."""
+    counts={r["status"]:r["n"] for r in c.execute(
+        "SELECT status,COUNT(*) n FROM jobs GROUP BY status")}
+    row=c.execute("SELECT v FROM state WHERE k='cards_processed'").fetchone()
+    if row is None:
+        processed=_cards_in(c,("done",))
+        c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('cards_processed',?)",
+                  (str(processed),));c.commit()
+    else:
+        processed=int(row["v"] or 0)
+    return {"jobs_waiting":counts.get("pending",0)+counts.get("running",0),
+            "jobs_done":counts.get("done",0),
+            "jobs_failed":counts.get("failed",0),
+            "cards_waiting":_cards_in(c,("pending","running")),
+            "cards_processed":processed}
+
+def _mark_done(c,local_id,result):
+    """Mark done once; add its cards to the persisted total."""
+    row=c.execute("SELECT status,payload FROM jobs WHERE id=?",(local_id,)).fetchone()
+    if not row or row["status"]=="done":
+        return
+    c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
+              (json.dumps(result),time.time(),local_id))
+    n=_payload_cards(row["payload"])
+    cur=c.execute("SELECT v FROM state WHERE k='cards_processed'").fetchone()
+    base=int(cur["v"]) if cur else _cards_in(c,("done",))-n
+    c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('cards_processed',?)",
+              (str(base+n),))
+
 def recover():
     c = db(); n = c.execute("UPDATE jobs SET status='pending' WHERE status='running'").rowcount
     c.commit(); c.close()
@@ -174,8 +219,7 @@ def process_one():
         if payload.get("simulate_fail") and attempts < int(payload.get("fail_times", 1)):
             raise RuntimeError("Simulated temporary failure")
         result = lookup(payload)
-        c.execute("UPDATE jobs SET status='done',result=?,error=NULL,updated=? WHERE id=?",
-                  (json.dumps(result), time.time(), row["id"])); c.commit()
+        _mark_done(c,row["id"],result); c.commit()
         log("info", f"Job {row['id']} done - " + ("found" if result.get("found") else "needs a human check"))
     except Exception as e:
         attempts += 1; backoff = min(60, 2 ** attempts)
@@ -198,7 +242,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.12 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.13 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -210,10 +254,7 @@ def _request(server, path, token, method="GET", data=None, timeout=30):
 
 
 def _finish_local(local_id, result):
-    c = db()
-    c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
-              (json.dumps(result), time.time(), local_id))
-    c.commit(); c.close()
+    c = db(); _mark_done(c,local_id,result); c.commit(); c.close()
 
 
 CLAIM = 100         # max jobs claimed per cycle
@@ -312,8 +353,7 @@ def _poll_live(cfg, server, token):
                     _request(server, "/api/sync-os/result", token, "POST", r, timeout=60)
         c = db()
         for local_id, r in done:
-            c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
-                      (json.dumps(r["result"]), time.time(), local_id))
+            _mark_done(c,local_id,r["result"])
         c.commit(); c.close()
         handled = sum(len((r["result"].get("cards") or [])) or 1 for _, r in done)
     CONN.update(status="Connected to live CardFlow", mode="live",
@@ -484,6 +524,7 @@ def catalog_stats():
 
 def stats():
     c = db()
+    counters = job_counters(c)
     counts = {r["status"]: r["n"] for r in c.execute("SELECT status,COUNT(*) n FROM jobs GROUP BY status")}
     logs = [dict(r) for r in c.execute("SELECT ts,level,msg FROM log ORDER BY id DESC LIMIT 20")]
     jobs = [dict(r) for r in c.execute(
@@ -503,6 +544,7 @@ def stats():
             "server": CONN["server"], "last_sync": CONN["last_sync"],
             "remote_done": CONN["remote_done"],
             "uptime_s": round(time.time() - STARTED), "counts": counts,
+            "counters": counters,
             "jobs": jobs, "log": logs, "ram_mb": ram,
             "ai_usage": "$0.00 (no AI yet)", "catalog": catalog_stats()}
 
@@ -515,16 +557,20 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.12 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.13 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
+<div class=card><h3>Jobs</h3>
+<p><small>One job can be a whole set of cards. Jobs count the work packets; cards count every card inside them. Totals are saved on this computer and keep counting across restarts.</small></p>
 <div class=tiles>
 <div class=tile><div class=n id=pending>–</div><div class=l>Jobs waiting</div></div>
 <div class=tile><div class=n id=done>–</div><div class=l>Jobs done</div></div>
+<div class=tile><div class=n id=cards_waiting>–</div><div class=l>Cards waiting (in those jobs)</div></div>
+<div class=tile><div class=n id=cards_processed>–</div><div class=l>Total cards processed</div></div>
 <div class=tile><div class=n id=failed>–</div><div class=l>Jobs failed</div></div>
 <div class=tile><div class=n id=uptime>–</div><div class=l>Running (minutes)</div></div>
-</div>
+</div></div>
 <div class=card><div id=conn>Checking connection…</div><small id=sync></small></div>
 <div class=card><h3>Catalog data (from CardFlow)</h3><div id=catalog>Loading catalog…</div></div>
 <div class=card><h3>Games we cover (top ten) &amp; settings</h3>
@@ -540,15 +586,15 @@ async function act(a){await fetch('/api/'+a,{method:'POST'});load()}
 async function demo(){await fetch('/api/demo',{method:'POST'});load()}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function load(){let d=await (await fetch('/api/stats')).json();
-pending.textContent=d.counts.pending||0;done.textContent=d.counts.done||0;failed.textContent=d.counts.failed||0;
+let ct=d.counters||{};pending.textContent=(ct.jobs_waiting??((d.counts.pending||0)+(d.counts.running||0))).toLocaleString();done.textContent=(ct.jobs_done??d.counts.done??0).toLocaleString();failed.textContent=(ct.jobs_failed??d.counts.failed??0).toLocaleString();cards_waiting.textContent=(ct.cards_waiting??0).toLocaleString();cards_processed.textContent=(ct.cards_processed??0).toLocaleString();
 uptime.textContent=Math.floor(d.uptime_s/60);
 conn.innerHTML='<b>'+esc(d.connection)+'</b>'+(d.device_name?' · Device: '+esc(d.device_name):'')
  +(d.mode!=='running'?' · Processing '+esc(d.mode):'');
 sync.textContent=d.last_sync?('Last sync: '+new Date(d.last_sync*1000).toLocaleTimeString()
  +' · Jobs from '+(d.connection_mode==='live'?'live CardFlow':'test server')+' done: '+d.remote_done):'No sync yet. Double-click START-CARDFLOW-SYNC-OS.bat and type the pairing code from CardFlow More/Admin settings.';
 jobs.innerHTML=d.jobs.map(j=>{let p={},r={};try{p=JSON.parse(j.payload)}catch(e){}try{r=JSON.parse(j.result||'{}')}catch(e){}
-return '<tr><td>'+esc(p.name||'?')+' '+esc(p.number||'')+'</td><td>'+esc(j.status)+'</td><td>'
-+(j.status==='done'?(r.found?('Found · '+esc(r.set||'')+' #'+esc(r.number||'')+(r.pricing&&r.pricing.found?(' · Market $'+Number(r.pricing.market_price).toFixed(2)+' ('+esc(r.pricing.source)+(r.pricing.price_age?', '+esc(r.pricing.price_age):'')+(r.pricing.stale?', STALE - last known price kept':'')+')'):(r.pricing?' · Price: manual review':''))+(r.original_image_url?' · image ref saved':' · image: '+(r.image_status||'missing'))+(r.simulated?' · simulated':' · '+esc(r.source||'verified'))):'Needs a human check - could not verify this exact card yet'):esc(j.error||''))+'</td></tr>'}).join('')
+let label=p.kind==='set'?('Set: '+esc(p.set_name||p.game||'set')+' ('+((p.cards||[]).length)+' cards)'):(esc(p.name||'?')+' '+esc(p.number||''));return '<tr><td>'+label+'</td><td>'+esc(j.status)+'</td><td>'
++(j.status==='done'?(r.kind==='set'?('Set done · '+r.found_count+' found · '+r.manual_count+' need a human check'):(r.found?('Found · '+esc(r.set||'')+' #'+esc(r.number||'')+(r.pricing&&r.pricing.found?(' · Market $'+Number(r.pricing.market_price).toFixed(2)+' ('+esc(r.pricing.source)+(r.pricing.price_age?', '+esc(r.pricing.price_age):'')+(r.pricing.stale?', STALE - last known price kept':'')+')'):(r.pricing?' · Price: manual review':''))+(r.original_image_url?' · image ref saved':' · image: '+(r.image_status||'missing'))+(r.simulated?' · simulated':' · '+esc(r.source||'verified'))):'Needs a human check - could not verify this exact card yet')):esc(j.error||''))+'</td></tr>'}).join('')
 ||'<tr><td colspan=3>No jobs yet</td></tr>';
 let cat=d.catalog;
 if(cat&&cat.games){let ch=(g,k,u)=>g.change?(' <small>('+(g.change[k]>=0?'+':'')+g.change[k]+u+' vs yesterday)</small>'):'';
