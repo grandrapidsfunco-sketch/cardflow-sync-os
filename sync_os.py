@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.10 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.11 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import cardflow_live
 
-VERSION = "0.5.10 Alpha"
+VERSION = "0.5.11 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -198,7 +198,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.10 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.11 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -223,6 +223,23 @@ WORKERS = 16        # parallel lookups; external fetches still serialize
 def _lookup_job(job):
     payload = job.get("payload") or {}
     local = submit(payload, job.get("priority", 2), remote_id=str(job["id"]))
+    if payload.get("kind") == "set":
+        # Set-level job: match whole set from cached feed, exact printing
+        # verified per card by lookup(); ambiguous -> manual check.
+        from concurrent.futures import ThreadPoolExecutor
+        cards = payload.get("cards") or []
+        def one(c):
+            r = lookup(c, allow_simulated=False)
+            for k in ("game","name","set_code","set_name","group_id","number","finish"):
+                if c.get(k) is not None: r.setdefault(k, c[k])
+            return r
+        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            results = list(ex.map(one, cards))
+        found = sum(1 for r in results if r.get("found") and not r.get("manual_review"))
+        result = {"kind":"set","found":found>0,"cards":results,
+                  "found_count":found,"manual_count":len(results)-found,
+                  "game":payload.get("game"),"set_name":payload.get("set_name")}
+        return local["id"], {"job_id": job["id"], "result": result}
     result = lookup(payload, allow_simulated=False)  # never demo data live
     for k in ("game", "name", "set", "set_code", "number", "finish",
               "condition", "requested"):
@@ -264,7 +281,7 @@ def _poll_live(cfg, server, token):
             c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
                       (json.dumps(r["result"]), time.time(), local_id))
         c.commit(); c.close()
-        handled = len(done)
+        handled = sum(len((r["result"].get("cards") or [])) or 1 for _, r in done)
     CONN.update(status="Connected to live CardFlow", mode="live",
                 last_sync=time.time(),
                 device_name=cfg.get("device_name") or None,
@@ -464,7 +481,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.10 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.11 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>

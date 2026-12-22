@@ -7,7 +7,7 @@ sync_os.CATALOG_FILE="/tmp/sync-os-catalog-cache-test.json"
 try: os.remove(sync_os.CATALOG_FILE)
 except Exception: pass
 
-assert sync_os.VERSION == "0.5.10 Alpha"
+assert sync_os.VERSION == "0.5.11 Alpha"
 sync_os.load_config = lambda: {"server_url": "https://cardflow-beta-production.up.railway.app",
                                "device_token": "test-token"}
 calls = []
@@ -39,7 +39,7 @@ r = sync_os.catalog_stats()
 assert "slow to answer" in r["message"] and "timed out" not in r["message"], r
 print("ALL PASS stats-fast")
 
-# V0.5.10: never blank/downgrade; last good persists to disk.
+# V0.5.11: never blank/downgrade; last good persists to disk.
 good = {"games": [{"game": "Magic", "cards": 107844, "photos": 104900, "prices": 104167},
                   {"game": "Pokemon", "cards": 28848, "photos": 28531, "prices": 28424}],
         "overall": {"cards": 136692}, "jobs_pending": 5, "jobs_done": 9}

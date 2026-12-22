@@ -1,3 +1,7 @@
+# V0.5.11 Alpha — Set-level jobs (2026-12-22)
+
+Whole set in one job (up to 200 gap cards), matched from cached feed, one bulk result. Ambiguous cards flagged human-check. Per-card jobs unchanged.
+
 # V0.5.10 Alpha — Catalog card never blanks (2026-12-22)
 
 - Last good catalog totals saved on the PC and shown instantly on restart/refresh.
