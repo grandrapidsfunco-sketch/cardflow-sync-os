@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.11 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.12 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import cardflow_live
 
-VERSION = "0.5.11 Alpha"
+VERSION = "0.5.12 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -198,7 +198,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.11 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.12 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -216,30 +216,58 @@ def _finish_local(local_id, result):
     c.commit(); c.close()
 
 
-CLAIM = 100         # jobs claimed per cycle (V0.5.9, was 25)
+CLAIM = 100         # max jobs claimed per cycle
+CLAIM_CARDS = 1000  # card budget per poll: multiple set jobs up to ~1000 cards
 WORKERS = 16        # parallel lookups; external fetches still serialize
                     # behind the 100ms-gap source locks in pricing/catalog
+
+def _lookup_card(c):
+    r = lookup(c, allow_simulated=False)
+    for k in ("game","name","set_code","set_name","group_id","number","finish"):
+        if c.get(k) is not None: r.setdefault(k, c[k])
+    return r
+
+def _set_result(payload,results):
+    found = sum(1 for r in results if r.get("found") and not r.get("manual_review"))
+    return {"kind":"set","found":found>0,"cards":results,
+              "found_count":found,"manual_count":len(results)-found,
+              "game":payload.get("game"),"set_name":payload.get("set_name")}
+
+def _lookup_jobs(jobs):
+    """Flatten every job's cards into ONE parallel pool. Nested pools
+    (16 jobs x 16 cards) thrashed the feed locks and slowed set jobs
+    below the old per-card rate (285/min, 2026-12-22)."""
+    from concurrent.futures import ThreadPoolExecutor
+    tasks=[];meta=[]
+    for job in jobs:
+        payload=job.get("payload") or {}
+        local=submit(payload,job.get("priority",2),remote_id=str(job["id"]))
+        if payload.get("kind")=="set":
+            cards=payload.get("cards") or []
+            meta.append((job,local["id"],len(tasks),len(cards)))
+            tasks.extend(cards)
+        else:
+            meta.append((job,local["id"],len(tasks),1));tasks.append(payload)
+    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+        results=list(ex.map(_lookup_card,tasks))
+    done=[]
+    for job,local_id,start,n in meta:
+        payload=job.get("payload") or {}
+        if payload.get("kind")=="set":
+            done.append((local_id,{"job_id":job["id"],"result":_set_result(payload,results[start:start+n])}))
+        else:
+            r=results[start]
+            for k in ("game","name","set","set_code","number","finish","condition","requested"):
+                if payload.get(k) is not None:r.setdefault(k,payload[k])
+            done.append((local_id,{"job_id":job["id"],"result":r}))
+    return done
 
 def _lookup_job(job):
     payload = job.get("payload") or {}
     local = submit(payload, job.get("priority", 2), remote_id=str(job["id"]))
     if payload.get("kind") == "set":
-        # Set-level job: match whole set from cached feed, exact printing
-        # verified per card by lookup(); ambiguous -> manual check.
-        from concurrent.futures import ThreadPoolExecutor
-        cards = payload.get("cards") or []
-        def one(c):
-            r = lookup(c, allow_simulated=False)
-            for k in ("game","name","set_code","set_name","group_id","number","finish"):
-                if c.get(k) is not None: r.setdefault(k, c[k])
-            return r
-        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
-            results = list(ex.map(one, cards))
-        found = sum(1 for r in results if r.get("found") and not r.get("manual_review"))
-        result = {"kind":"set","found":found>0,"cards":results,
-                  "found_count":found,"manual_count":len(results)-found,
-                  "game":payload.get("game"),"set_name":payload.get("set_name")}
-        return local["id"], {"job_id": job["id"], "result": result}
+        results=[_lookup_card(c) for c in payload.get("cards") or []]
+        return local["id"], {"job_id": job["id"], "result": _set_result(payload,results)}
     result = lookup(payload, allow_simulated=False)  # never demo data live
     for k in ("game", "name", "set", "set_code", "number", "finish",
               "condition", "requested"):
@@ -253,7 +281,7 @@ def _poll_live(cfg, server, token):
     fetch still goes through the 100ms-gap source locks."""
     from concurrent.futures import ThreadPoolExecutor
     _request(server, "/api/sync-os/heartbeat", token, "POST", {})
-    got = _request(server, "/api/sync-os/poll", token, "POST", {"limit": CLAIM})
+    got = _request(server, "/api/sync-os/poll", token, "POST", {"limit": CLAIM, "cards": CLAIM_CARDS})
     queue = got.get("jobs") or ([got["job"]] if got.get("job") else [])
     seen, jobs = set(), []
     for job in queue[:CLAIM]:
@@ -263,19 +291,25 @@ def _poll_live(cfg, server, token):
     if jobs:
         CONN["status"] = f"Connected to live CardFlow - working on {len(jobs)} jobs"
         log("info", f"Working on {len(jobs)} jobs from CardFlow")
-        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
-            done = list(ex.map(_lookup_job, jobs))
-        try:
-            # Bulk apply server-side can take a while: wait up to 120s.
-            # NEVER fall back to one-by-one on a timeout (that re-applies
-            # everything and looks idle for minutes).
-            _request(server, "/api/sync-os/result", token, "POST",
-                     {"results": [r for _, r in done]}, timeout=120)
-        except urllib.error.HTTPError as e:
-            if e.code not in (400, 404, 405):
-                raise
-            for _, r in done:  # older server without bulk: one by one
-                _request(server, "/api/sync-os/result", token, "POST", r, timeout=60)
+        done = _lookup_jobs(jobs)
+        # Send results in chunks of ~250 cards so a 1000-card poll
+        # never exceeds the server request-size limit. Ack is fast
+        # (background apply); NEVER one-by-one on a timeout.
+        chunks=[];cur=[];cur_cards=0
+        for _,r in done:
+            n=len((r["result"].get("cards") or [])) or 1
+            if cur and cur_cards+n>250:chunks.append(cur);cur=[];cur_cards=0
+            cur.append(r);cur_cards+=n
+        if cur:chunks.append(cur)
+        for chunk in chunks:
+            try:
+                _request(server, "/api/sync-os/result", token, "POST",
+                         {"results": chunk}, timeout=120)
+            except urllib.error.HTTPError as e:
+                if e.code not in (400, 404, 405):
+                    raise
+                for r in chunk:  # older server without bulk: one by one
+                    _request(server, "/api/sync-os/result", token, "POST", r, timeout=60)
         c = db()
         for local_id, r in done:
             c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
@@ -334,7 +368,7 @@ def poll_once(cfg=None):
 def cycle_wait(handled):
     # Full chunk -> next chunk immediately, continuous until queue empty.
     # Partial chunk -> 1s (refill may add more). Empty -> idle poll.
-    if handled >= CLAIM: return 0
+    if handled >= 100: return 0  # full-ish chunk: next poll immediately
     if handled > 0: return 1
     return float(os.environ.get("SYNC_OS_POLL_SECONDS", "2"))
 
@@ -481,7 +515,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.11 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.12 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>

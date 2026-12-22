@@ -1,4 +1,4 @@
-# V0.5.11 Alpha — Set-level jobs (2026-12-22)
+# V0.5.12 Alpha — Set-level jobs (2026-12-22)
 
 Whole set in one job (up to 200 gap cards), matched from cached feed, one bulk result. Ambiguous cards flagged human-check. Per-card jobs unchanged.
 

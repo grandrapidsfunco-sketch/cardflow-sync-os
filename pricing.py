@@ -198,6 +198,21 @@ def _fetch(url, opener=None):
         raise RuntimeError(f"TCGCSV HTTP {e.code}")
 
 
+_FEED_MEM={};_FEED_MEM_LOCK=threading.Lock()
+def _feed_mem(key,row):
+    # Parsed-feed memory cache: set jobs look up hundreds of cards in
+    # the same set; re-parsing the whole products/prices JSON from
+    # SQLite per card was the 285/min bottleneck (2026-12-22).
+    sig=(row["fetched_at"],row["feed_updated"],len(row["data"]))
+    with _FEED_MEM_LOCK:
+        hit=_FEED_MEM.get(key)
+        if hit and hit[0]==sig:return hit[1]
+    data=json.loads(row["data"])
+    with _FEED_MEM_LOCK:
+        if len(_FEED_MEM)>64:_FEED_MEM.clear()
+        _FEED_MEM[key]=(sig,data)
+    return data
+
 def _feed_json(c, key, url, opener=None, now=None):
     """Daily-feed cache: reuse <24h with zero requests. Older: check
     last-updated.txt first; unchanged feed = reuse, no re-download."""
@@ -205,12 +220,12 @@ def _feed_json(c, key, url, opener=None, now=None):
     row = c.execute("SELECT * FROM tcgcsv_feed_cache WHERE cache_key=?",
                     (key,)).fetchone()
     if row and now - row["fetched_at"] < FEED_CACHE_S:
-        return json.loads(row["data"]), row["feed_updated"]
+        return _feed_mem(key,row), row["feed_updated"]
     feed_updated = _fetch(f"{BASE}/last-updated.txt", opener).decode().strip()
     if row and row["feed_updated"] == feed_updated:
         c.execute("UPDATE tcgcsv_feed_cache SET fetched_at=? WHERE cache_key=?",
                   (now, key)); c.commit()
-        return json.loads(row["data"]), feed_updated
+        return _feed_mem(key,row), feed_updated
     data = json.loads(_fetch(url, opener))
     results = data.get("results", [])
     c.execute("INSERT OR REPLACE INTO tcgcsv_feed_cache VALUES(?,?,?,?)",
