@@ -1,3 +1,9 @@
+# V0.5.2 Alpha — Catalog data on dashboard (2026-12-22)
+
+- Dashboard shows CardFlow catalog per game + overall: total cards, photo %, price %, gaps left, jobs waiting/done, next daily missing check and next price refresh (48h default).
+- Daily snapshot: yesterday vs today change (+/-) per game and overall.
+- No batch cap/throttle on CardFlow side; results write into catalog photo/price (overlay if direct write unavailable). Listing prices never auto-changed.
+
 # V0.5.1 Alpha — All top-ten games on the same TCG rules (2026-12-22)
 
 - **All ten enabled:** TCGCSV primary identity + price wired for Pokemon
