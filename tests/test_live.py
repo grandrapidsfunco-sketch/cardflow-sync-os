@@ -186,7 +186,7 @@ prods = [{"name": "Dark Magician", "extendedData": [{"name": "Number", "value": 
 assert len(pricing._exact_products(prods, "Dark Magician", "CT13-EN003", "yu-gi-oh")) == 1
 assert len(pricing._exact_products(prods, "Dark Magician", "CT13-EN003", "magic")) == 1
 assert pricing._exact_products(prods, "Wrong Name", "CT13-EN003", "yu-gi-oh") == []
-assert sync_os.VERSION == "0.5.9 Alpha"
+assert sync_os.VERSION == "0.5.10 Alpha"
 
 # 9. Live config gitignored; test mode still available
 gi = open(os.path.join(BASE, ".gitignore")).read()

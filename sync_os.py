@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.9 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.10 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import cardflow_live
 
-VERSION = "0.5.9 Alpha"
+VERSION = "0.5.10 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -198,7 +198,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.9 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.10 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -359,12 +359,48 @@ def client_loop(max_cycles=None):
 
 
 CATALOG_CACHE={"at":0,"data":None,"running":False}
+CATALOG_FILE=os.environ.get("SYNC_OS_CATALOG_CACHE",os.path.join(BASE,"sync_os_catalog_cache.json"))
+def _merge_catalog(old,new):
+    """Never downgrade: blank/zero/partial refresh keeps last good."""
+    if not old or not old.get("games"):return new
+    if not new or not new.get("games"):return old
+    omap={g.get("game"):g for g in old["games"]};games=[]
+    for g in new["games"]:
+        o=omap.get(g.get("game"))
+        if o and (o.get("cards") or 0)>0 and ((g.get("cards") or 0)==0 or g["cards"]<o["cards"]*0.98):
+            games.append({**o,"stale":True})
+        else:games.append(g)
+    out={**new,"games":games}
+    if all((g.get("cards") or 0)>0 for g in games) and all(g.get("photos") is not None for g in games):
+        tot={k:sum(g.get(k) or 0 for g in games) for k in ("cards","photos","prices")}
+        out["overall"]={"cards":tot["cards"],"photos":tot["photos"],"prices":tot["prices"],
+          "photo_pct":round(100*tot["photos"]/tot["cards"],2),"price_pct":round(100*tot["prices"]/tot["cards"],2),
+          "gaps":(tot["cards"]-tot["photos"])+(tot["cards"]-tot["prices"]),"complete":True}
+    elif (old.get("overall") or {}).get("cards"):out["overall"]=old["overall"]
+    for k in ("jobs_pending","jobs_done"):
+        if out.get(k) is None:out[k]=old.get(k) or 0
+    return out
+def _save_catalog(data):
+    try:
+        tmp=CATALOG_FILE+".tmp"
+        with open(tmp,"w") as f:json.dump(data,f)
+        os.replace(tmp,CATALOG_FILE)
+    except Exception:pass
+def _load_catalog():
+    try:
+        with open(CATALOG_FILE) as f:
+            d=json.load(f)
+        return d if d and d.get("games") else None
+    except Exception:return None
 def catalog_stats():
     """Catalog totals, fetched in the background so the dashboard
     never waits on CardFlow. Returns last good data, or a plain
     'counting' note while the first fetch runs. Retries every 15s
     until CardFlow answers, then refreshes every 60s."""
     now=time.time();data=CATALOG_CACHE["data"]
+    if not data:
+        data=_load_catalog()
+        if data:CATALOG_CACHE["data"]=data
     fresh=data and data.get("games") and now-CATALOG_CACHE["at"]<60
     if fresh or CATALOG_CACHE["running"]:return data
     if data and now-CATALOG_CACHE["at"]<15:return data
@@ -375,12 +411,13 @@ def catalog_stats():
             if server and token and "cardflow-beta" in str(server):
                 got=_request(server,"/api/sync-os/stats",token,"POST",{},timeout=30)
                 if got and got.get("games"):
-                    CATALOG_CACHE.update(at=time.time(),data=got);return
+                    merged=_merge_catalog(CATALOG_CACHE["data"],got)
+                    CATALOG_CACHE.update(at=time.time(),data=merged);_save_catalog(merged);return
                 if got and got.get("computing") and not (CATALOG_CACHE["data"] or {}).get("games"):
                     CATALOG_CACHE.update(at=time.time(),data={"computing":True,
                         "message":got.get("message") or "Counting catalog totals in CardFlow."});return
                 CATALOG_CACHE["at"]=time.time();return
-            CATALOG_CACHE.update(at=time.time(),data=None)
+            CATALOG_CACHE["at"]=time.time()  # never blank last good
         except Exception:
             # Keep last good totals; plain note only if we have none.
             if not (CATALOG_CACHE["data"] or {}).get("games"):
@@ -427,7 +464,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.9 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.10 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
@@ -469,7 +506,7 @@ catalog.innerHTML='<p>Jobs on CardFlow: <b>'+cat.jobs_pending+'</b> waiting · <
 +'<table><thead><tr><th>Game</th><th>Total cards</th><th>With photo</th><th>With price</th><th>Gaps left</th></tr></thead><tbody>'
 +cat.games.map(row).join('')+row({...cat.overall,game:'All games'})+'</tbody></table>'
 +(cat.yesterday?'<small>Change is vs yesterday ('+esc(cat.yesterday.date)+').</small>':'<small>First snapshot saved today — yesterday-vs-today starts tomorrow.</small>')}
-else catalog.textContent=(cat&&cat.message)?cat.message:'Catalog data not available yet (connect to live CardFlow first).';
+else if(!catalog.querySelector('table'))catalog.textContent=(cat&&cat.message)?cat.message:'Catalog data not available yet (connect to live CardFlow first).';
 log.innerHTML=d.log.map(l=>'<div><small>'+new Date(l.ts*1000).toLocaleTimeString()+'</small> '+esc(l.msg)+'</div>').join('')}
 load();setInterval(load,2000)</script></body></html>"""
 # Dashboard game rows come from the one scope list (cardflow_live.GAMES).

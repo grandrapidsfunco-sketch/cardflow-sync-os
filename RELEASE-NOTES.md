@@ -1,3 +1,9 @@
+# V0.5.10 Alpha — Catalog card never blanks (2026-12-22)
+
+- Last good catalog totals saved on the PC and shown instantly on restart/refresh.
+- Blank, zero, or partial refreshes never replace good totals; dashboard table never blanks.
+- CardFlow V0.12.402: stats merge never downgrades, seeds from saved snapshot after restart, partial counts keep last good.
+
 # V0.5.9 Alpha — continuous chunks (2026-12-22)
 
 - Fix idle after one 100 chunk: bulk result waits 120s, never retries one-by-one on timeout.

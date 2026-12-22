@@ -1,4 +1,4 @@
-# CardFlow Sync OS — V0.5.9 Alpha (live CardFlow)
+# CardFlow Sync OS — V0.5.10 Alpha (live CardFlow)
 
 **Live connection:** Sync OS pairs once with live CardFlow
 (`https://cardflow-beta-production.up.railway.app/api/sync-os/*`, server

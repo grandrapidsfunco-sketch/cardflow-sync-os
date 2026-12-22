@@ -4,3 +4,4 @@ local_test_key.txt
 *.log
 __pycache__/
 sync_os_live_config.json
+sync_os_catalog_cache.json
