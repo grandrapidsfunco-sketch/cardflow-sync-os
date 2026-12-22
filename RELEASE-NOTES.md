@@ -1,4 +1,4 @@
-# V0.5.4 Alpha — Catalog totals load fast (2026-12-22)
+# V0.5.5 Alpha — Catalog totals load fast (2026-12-22)
 - Dashboard no longer waits on CardFlow for catalog totals: fetched in background, last good totals kept, plain retry note, auto-retry.
 - CardFlow V0.12.393 caches stats server-side (5 min) and counts in background; poll warms the cache.
 
