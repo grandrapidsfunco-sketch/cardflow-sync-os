@@ -1,6 +1,32 @@
 # Source Registry
 
-Every outside data source Sync OS uses, checked before use. One source so far.
+Every outside data source Sync OS uses, checked before use. Sources are
+interchangeable modules in `research/sources/`; a module is only enabled
+after its entry here is filled in. Sync OS is a research/catalog discovery
+engine, not a scraper targeting TCGplayer or any single site: no bypassing
+CAPTCHA, authentication, access restrictions, or rate limits — a blocked or
+unpermitted source means manual review, not a workaround.
+
+## Module registry (V0.3.1)
+| Module | Games | Status |
+|---|---|---|
+| Scryfall API | Magic | **enabled** (terms below) |
+| TCGCSV (authorized feed) | Pokémon/Magic/Yu-Gi-Oh/One Piece | terms-check-required |
+| TCGdex | Pokémon | terms-check-required |
+| YGOPRODeck | Yu-Gi-Oh | terms-check-required |
+| Web search (supported tools) | all | disabled until configured |
+
+- **TCGCSV:** TCGplayer-related data only through the existing authorized
+  feed files CardFlow already uses; never scrape TCGplayer. Feed terms,
+  retention, and image rights to be re-confirmed here before enabling.
+  Pricing stays under CardFlow's existing rules (Phase 4).
+- **TCGdex / YGOPRODeck:** public API candidates. Access, rate limits,
+  retention, commercial use, and image rights checked + recorded here
+  before enabling. Yu-Gi-Oh exact printed card number identifies reprint.
+- **Web search:** supported search tools/APIs only, as discovery leads to
+  verify against permitted sources — not bulk extraction, no direct
+  scraping of sites that forbid it. Disabled until a supported tool is
+  configured under its own terms.
 
 ## Scryfall API — Magic: The Gathering catalog (Phase 3, added 2026-12-22)
 
@@ -24,7 +50,7 @@ Every outside data source Sync OS uses, checked before use. One source so far.
   - Access help: https://scryfall.com/docs/faqs/i-m-having-trouble-accessing-the-scryfall-api-or-i-m-blocked-17
     — identifying `User-Agent` required (generic library defaults flagged),
     `Accept` header required, HTTPS + TLS 1.2+. We send
-    `CardFlowSyncOS/0.3.0 (Grand Rapids Fun Co.; catalog lookup)` and
+    `CardFlowSyncOS/0.3.1 (Grand Rapids Fun Co.; catalog lookup)` and
     `Accept: application/json;q=0.9,*/*;q=0.8`.
   - Terms of Service: https://scryfall.com/docs/terms — data is for building
     Magic software/research/community content; do not simply repackage,
@@ -46,5 +72,5 @@ Every outside data source Sync OS uses, checked before use. One source so far.
 
 ## Not sources (yet)
 Pokémon, Yu-Gi-Oh, One Piece lookups are still **simulated and labeled as
-such** in results. Each gets its own registry entry + terms check before
-going real (candidates: TCGdex, YGOPRODeck — unverified until checked).
+such** in results, and flagged for manual review by the research engine
+until a module above is enabled for that game.

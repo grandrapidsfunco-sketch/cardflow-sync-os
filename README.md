@@ -1,11 +1,21 @@
-# CardFlow Sync OS — V0.3.0 Alpha (Phase 3)
+# CardFlow Sync OS — V0.3.1 Alpha (Phase 3)
 
-**Magic cards are real now.** A Magic job (exact name + set code + collector
-number + finish) is looked up on the **Scryfall API** and saved in a local
-catalog on this computer, so the same card is never fetched twice. Pokémon /
-Yu-Gi-Oh / One Piece are still simulated and labeled that way. Still **not
-connected to live CardFlow** — jobs come from the isolated test queue.
-No prices yet (Phase 4), no production database writes, no scraping.
+**This is a research engine, not a scraper for any one website.** CardFlow
+sends a card research request (game, name, set, collector number, finish,
+condition); Sync OS checks its own catalog first, then asks interchangeable
+**source modules** in priority order, compares what they say, verifies the
+exact printing, and saves the answer with its source, date, and permitted
+use. If no permitted source can verify it, the job is flagged for manual
+review — nothing invented, no CAPTCHA/auth/rate-limit bypass, ever.
+
+Sources today: **Scryfall (Magic) is live** — Lightning Bolt M10 #146 is a
+real lookup, saved locally so it's never fetched twice. Registered but
+**not enabled yet** (each needs its terms checked first, see
+`SOURCE-REGISTRY.md`): TCGCSV authorized feed, TCGdex (Pokémon),
+YGOPRODeck (Yu-Gi-Oh), and web search via supported tools only.
+Pokémon/Yu-Gi-Oh demo jobs are still simulated and labeled that way.
+Still **not connected to live CardFlow** — jobs come from the isolated
+test queue. No prices yet (Phase 4), no production database writes.
 
 ## Start it (Windows) — one double-click, no keys to type
 1. Download the ZIP (GitHub green **Code** → **Download ZIP**) and unzip it.
@@ -54,6 +64,7 @@ python tests\test_phase1.py
 python tests\test_phase2.py
 python tests\test_start_all.py
 python tests\test_phase3.py
+python tests\test_research.py
 ```
 One-click start: key file generated/reused, full start with zero input,
 second run reuses everything, test job roundtrip, rejected token
@@ -65,10 +76,14 @@ CardFlow was never touched.
 
 ## Honest status
 Pass: one-click start, device registration/token/revoke, dedupe, plain
-dashboard, Phase 1 queue intact. **Real:** Scryfall Magic catalog — exact
-printing lookup live-verified (Lightning Bolt M10 #146, foil + non-foil as
-separate printings), local cache reuse, conflicts flagged not overwritten,
-unknown = not found, nothing invented. Terms/rate limits in
-`SOURCE-REGISTRY.md`; images are URL references only, never downloaded.
+dashboard, Phase 1 queue intact. **Real:** general research framework (`research/` — source plugin
+interface, registry, orchestrator: cache-first, priority order, candidate
+comparison, exact-printing verification, conflicts flagged, source/date/
+permissions saved, manual-review queue) with Scryfall as first enabled
+module (exact printing live-verified, foil/non-foil separate, cache reuse).
+TCGCSV/TCGdex/YGOPRODeck/web-search modules are registered stubs, disabled
+pending terms checks. Terms/rate limits in `SOURCE-REGISTRY.md`; images
+are URL references only, never downloaded.
 Not done: production CardFlow integration (needs Dustin to approve a deploy
-+ the SQL), pricing (Phase 4), other games' real sources, AI, 24–48h run.
++ the SQL), pricing (Phase 4), enabling the stub sources (terms check each),
+AI verification, 24–48h run.

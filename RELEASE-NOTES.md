@@ -1,3 +1,32 @@
+# V0.3.1 Alpha — Phase 3 clarification: general research engine (2026-12-22)
+
+- Per Dustin's clarification: Sync OS is an independent AI-assisted web
+  research / catalog discovery engine with interchangeable source modules —
+  not a scraper targeting TCGplayer or any single site, and not limited to
+  Scryfall.
+- New `research/` framework: source plugin interface (name, games,
+  permitted-use notes, status, priority, `lookup(request) -> candidates`),
+  registry, and orchestrator — cache-first (no repeat searches), sources in
+  priority order, candidates compared, exact-printing verification
+  (name/set/number/finish), conflicts flagged to a review table, answers
+  saved with source + collection date + permissions, manual-review queue
+  when no permitted source verifies. Blocked/rate-limited sources are
+  reported, never bypassed (no CAPTCHA/auth/rate-limit workarounds).
+- Scryfall converted into the first enabled module (same verified Magic
+  lookup, terms, and image-URL-only rule as V0.3.0).
+- Registered stubs, disabled pending terms checks recorded in
+  SOURCE-REGISTRY.md: TCGCSV (authorized feed only, never TCGplayer
+  scraping), TCGdex, YGOPRODeck, web search (supported tools only,
+  disabled until configured). Stubs fetch nothing.
+- Existing CardFlow recognition/pricing/inventory rules untouched; still
+  isolated test queue, no production writes. One-click start unchanged.
+- Tests: new `tests/test_research.py` (plugin swap/priority, multi-source
+  agree+conflict, cache reuse, exact-printing rejection, manual-review
+  path, blocked source, stub registry, Scryfall-via-engine) plus all prior
+  suites pass.
+- Update: download ZIP from GitHub, replace files, double-click
+  START-CARDFLOW-SYNC-OS.bat. Rollback: delete folder; production untouched.
+
 # V0.3.0 Alpha — Phase 3: first real catalog source (2026-12-22)
 
 - Scryfall API for Magic: exact name + set code + collector number + finish.
