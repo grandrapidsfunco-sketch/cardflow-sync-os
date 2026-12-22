@@ -1,4 +1,4 @@
-# CardFlow Sync OS — V0.3.1 Alpha (Phase 3)
+# CardFlow Sync OS — V0.4.0 Alpha (Phase 4)
 
 **This is a research engine, not a scraper for any one website.** CardFlow
 sends a card research request (game, name, set, collector number, finish,
@@ -8,14 +8,20 @@ exact printing, and saves the answer with its source, date, and permitted
 use. If no permitted source can verify it, the job is flagged for manual
 review — nothing invented, no CAPTCHA/auth/rate-limit bypass, ever.
 
-Sources today: **Scryfall (Magic) is live** — Lightning Bolt M10 #146 is a
-real lookup, saved locally so it's never fetched twice. Registered but
-**not enabled yet** (each needs its terms checked first, see
-`SOURCE-REGISTRY.md`): TCGCSV authorized feed, TCGdex (Pokémon),
-YGOPRODeck (Yu-Gi-Oh), and web search via supported tools only.
-Pokémon/Yu-Gi-Oh demo jobs are still simulated and labeled that way.
-Still **not connected to live CardFlow** — jobs come from the isolated
-test queue. No prices yet (Phase 4), no production database writes.
+Sources today: **Scryfall (Magic catalog) is live** and **TCGCSV pricing
+is live** — Lightning Bolt M10 #146 shows its real TCGplayer market price
+from the authorized daily feed, saved locally and reused for 7 days.
+Price rules: exact printing + finish only; Near Mint only (the feed's
+market price has no condition split, so other conditions flag manual
+review — never substituted); older than 7 days refreshes, or shows
+**STALE** if refresh fails. eBay lowest Buy It Now + shipping flags
+manual review (no approved eBay Browse API access configured; never
+scraped). Registered but **not enabled yet** (terms check first, see
+`SOURCE-REGISTRY.md`): TCGdex (Pokémon), YGOPRODeck (Yu-Gi-Oh), web
+search via supported tools only. Pokémon/Yu-Gi-Oh catalog demo jobs are
+still simulated and labeled that way. Still **not connected to live
+CardFlow** — jobs come from the isolated test queue. No production
+database writes.
 
 ## Start it (Windows) — one double-click, no keys to type
 1. Download the ZIP (GitHub green **Code** → **Download ZIP**) and unzip it.
@@ -65,6 +71,7 @@ python tests\test_phase2.py
 python tests\test_start_all.py
 python tests\test_phase3.py
 python tests\test_research.py
+python tests\test_phase4.py
 ```
 One-click start: key file generated/reused, full start with zero input,
 second run reuses everything, test job roundtrip, rejected token
@@ -81,9 +88,13 @@ interface, registry, orchestrator: cache-first, priority order, candidate
 comparison, exact-printing verification, conflicts flagged, source/date/
 permissions saved, manual-review queue) with Scryfall as first enabled
 module (exact printing live-verified, foil/non-foil separate, cache reuse).
-TCGCSV/TCGdex/YGOPRODeck/web-search modules are registered stubs, disabled
-pending terms checks. Terms/rate limits in `SOURCE-REGISTRY.md`; images
-are URL references only, never downloaded.
+**Pricing (Phase 4):** TCGCSV authorized daily feed — exact
+printing/finish market price, Near Mint only with basis stated, 7-day
+reuse, stale flagged, source/feed date saved; eBay price manual review
+(no approved Browse API access, never scraped). TCGdex/YGOPRODeck/
+web-search modules are registered stubs, disabled pending terms checks.
+Terms/rate limits in `SOURCE-REGISTRY.md`; images are URL references
+only, never downloaded.
 Not done: production CardFlow integration (needs Dustin to approve a deploy
-+ the SQL), pricing (Phase 4), enabling the stub sources (terms check each),
-AI verification, 24–48h run.
++ the SQL), eBay Browse API access, enabling the stub sources (terms
+check each), AI verification, 24–48h run.

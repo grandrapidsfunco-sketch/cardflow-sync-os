@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.3.1 Alpha - Phase 3: general research engine.
+"""CardFlow Sync OS V0.4.0 Alpha - Phase 4: TCGCSV pricing.
 
 Local dashboard + SQLite job queue (Phase 1) PLUS a device client that polls
 an ISOLATED test queue server (test_server.py, simulated cloud), processes
@@ -13,7 +13,7 @@ import json, os, sqlite3, threading, time, urllib.request, urllib.error, uuid, h
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-VERSION = "0.3.1 Alpha"
+VERSION = "0.4.0 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -107,19 +107,29 @@ def lookup(payload):
     disabled pending terms checks. Simulated demo data only as a labeled
     fallback for games with no enabled source yet. Never invents anything."""
     from research import default_engine
+    import pricing
     result = default_engine(DB_PATH).research(payload)
+    price = pricing.lookup_price(payload, DB_PATH)
     if result.get("found"):
+        result = {**result, "pricing": price}
+        if price.get("found"):
+            result["market_price"] = price["market_price"]
         return result
     k = (str(payload.get("game", "")).lower(), str(payload.get("name", "")).lower(),
          str(payload.get("number", "")))
     hit = SIM_CATALOG.get(k)
     if hit and str(payload.get("game", "")).strip().lower() not in ("magic", "magic: the gathering", "mtg"):
-        return {"found": True, "simulated": True, **hit,
+        out = {"found": True, "simulated": True, **hit,
                 "source": "Simulated catalog (not a real source yet)",
                 "manual_review": True,
                 "note": "Simulated demo match only. " + result.get("note", ""),
-                "collected_at": time.time()}
-    return result
+                "collected_at": time.time(), "pricing": price}
+        if price.get("found"):  # real price replaces simulated demo price
+            out["market_price"] = price["market_price"]
+        else:
+            out.pop("market_price", None)
+        return out
+    return {**result, "pricing": price}
 
 
 def process_one():
@@ -242,7 +252,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.3.1 Alpha · Phase 3 · Research engine: Scryfall module live (Magic) · other sources pending terms checks · other games simulated — not live CardFlow</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.4.0 Alpha · Phase 4 · Prices: TCGCSV authorized feed (7-day reuse) · Catalog: Scryfall module live (Magic) · eBay price manual review — not live CardFlow</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
@@ -269,7 +279,7 @@ sync.textContent=d.last_sync?('Last sync: '+new Date(d.last_sync*1000).toLocaleT
  +' · Jobs from test server done: '+d.remote_done):'No sync yet. Double-click START-CARDFLOW-SYNC-OS.bat to connect.';
 jobs.innerHTML=d.jobs.map(j=>{let p={},r={};try{p=JSON.parse(j.payload)}catch(e){}try{r=JSON.parse(j.result||'{}')}catch(e){}
 return '<tr><td>'+esc(p.name||'?')+' '+esc(p.number||'')+'</td><td>'+esc(j.status)+'</td><td>'
-+(j.status==='done'?(r.found?('Found · '+esc(r.set||'')+' #'+esc(r.number||'')+(r.market_price?' · $'+r.market_price:'')+(r.simulated?' · simulated':' · '+esc(r.source||'verified'))):esc(r.note||'Not found (nothing invented)')):esc(j.error||''))+'</td></tr>'}).join('')
++(j.status==='done'?(r.found?('Found · '+esc(r.set||'')+' #'+esc(r.number||'')+(r.pricing&&r.pricing.found?(' · Market $'+Number(r.pricing.market_price).toFixed(2)+' ('+esc(r.pricing.source)+(r.pricing.stale?', STALE':'')+(r.pricing.cached?', saved price':'')+')'):(r.pricing?' · Price: manual review':''))+(r.simulated?' · simulated':' · '+esc(r.source||'verified'))):esc(r.note||'Not found (nothing invented)')):esc(j.error||''))+'</td></tr>'}).join('')
 ||'<tr><td colspan=3>No jobs yet</td></tr>';
 log.innerHTML=d.log.map(l=>'<div><small>'+new Date(l.ts*1000).toLocaleTimeString()+'</small> '+esc(l.msg)+'</div>').join('')}
 load();setInterval(load,2000)</script></body></html>"""
@@ -306,10 +316,10 @@ class H(BaseHTTPRequestHandler):
         elif p == "/api/jobs":
             return self.send_json(submit(data.get("payload", data), int(data.get("priority", 2))))
         elif p == "/api/demo":
-            out = [submit({"game": "Pokemon", "name": "Pikachu", "number": "049/198"}, 1),
+            out = [submit({"game": "Pokemon", "name": "Pikachu", "set_code": "SVI", "number": "049/198", "finish": "Normal", "condition": "Near Mint"}, 1),
                    submit({"game": "Magic", "name": "Lightning Bolt", "set_code": "M10", "number": "146", "finish": "nonfoil"}, 2),
                    submit({"game": "Pokemon", "name": "Unknown Card", "number": "999"}, 3),
-                   submit({"game": "Pokemon", "name": "Pikachu", "number": "049/198"}, 1)]
+                   submit({"game": "Pokemon", "name": "Pikachu", "set_code": "SVI", "number": "049/198", "finish": "Normal", "condition": "Near Mint"}, 1)]
             return self.send_json({"submitted": out})
         else:
             return self.send_json({"error": "not found"}, 404)

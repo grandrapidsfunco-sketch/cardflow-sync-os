@@ -1,0 +1,84 @@
+{
+ "groups": {
+  "success": true,
+  "results": [
+   {
+    "groupId": 68,
+    "name": "Magic 2010 (M10)",
+    "abbreviation": "M10",
+    "categoryId": 1
+   }
+  ]
+ },
+ "products": {
+  "success": true,
+  "results": [
+   {
+    "productId": 32656,
+    "name": "Lightning Bolt",
+    "cleanName": "Lightning Bolt",
+    "imageUrl": "https://tcgplayer-cdn.tcgplayer.com/product/32656_200w.jpg",
+    "categoryId": 1,
+    "groupId": 68,
+    "url": "https://www.tcgplayer.com/product/32656/magic-magic-2010-m10-lightning-bolt",
+    "modifiedOn": "2024-10-31T05:17:57.297",
+    "imageCount": 1,
+    "presaleInfo": {
+     "isPresale": false,
+     "releasedOn": null,
+     "note": null
+    },
+    "extendedData": [
+     {
+      "name": "Rarity",
+      "displayName": "Rarity",
+      "value": "C"
+     },
+     {
+      "name": "Number",
+      "displayName": "#",
+      "value": "146"
+     },
+     {
+      "name": "SubType",
+      "displayName": "Creature Type or Sub Type",
+      "value": "Instant"
+     },
+     {
+      "name": "OracleText",
+      "displayName": "Rules Text Contains",
+      "value": "Lightning Bolt deals 3 damage to target creature or player."
+     },
+     {
+      "name": "FlavorText",
+      "displayName": "Flavor",
+      "value": "<em>The sparkmage shrieked, calling on the rage of the storms of his youth. To his surprise, the sky responded with a fierce energy he'd never thought to see again.</em>"
+     }
+    ]
+   }
+  ]
+ },
+ "prices": {
+  "success": true,
+  "results": [
+   {
+    "productId": 32656,
+    "lowPrice": 0.75,
+    "midPrice": 1.72,
+    "highPrice": 20.0,
+    "marketPrice": 1.67,
+    "directLowPrice": null,
+    "subTypeName": "Normal"
+   },
+   {
+    "productId": 32656,
+    "lowPrice": 7.84,
+    "midPrice": 12.82,
+    "highPrice": 26.65,
+    "marketPrice": 12.5,
+    "directLowPrice": null,
+    "subTypeName": "Foil"
+   }
+  ]
+ }
+}

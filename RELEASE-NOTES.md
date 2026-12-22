@@ -1,3 +1,37 @@
+# V0.4.0 Alpha — Phase 4: TCGCSV pricing (2026-12-22)
+
+- Real market prices via the **TCGCSV authorized daily feed** (never
+  scraping TCGplayer). Terms checked 2026-12-22 and recorded in
+  `SOURCE-REGISTRY.md`: permission implicit (FAQ), sync once/24h,
+  check last-updated.txt first, store locally, backend only, custom
+  User-Agent, 100ms between requests, stop on 403/429.
+- Exact printing only: game category → set (code or exact name) → product
+  by exact name + collector number → price by productId + finish
+  (Normal/Foil/Holofoil/Reverse Holofoil/…). Ambiguous/missing/unavailable
+  finish/empty market price = manual review, nothing invented, no
+  substitute printing or finish.
+- **Condition honesty:** the feed's market price has no condition split
+  (centers roughly Near Mint/Lightly Played). Returned for Near Mint only,
+  with that basis stated; every other condition flags manual review.
+  A Near Mint price is never substituted.
+- **7-day reuse:** saved price (source + feed date + collection date)
+  reused up to 7 days with no fetch. Older refreshes; failed refresh
+  returns the old price plainly flagged STALE.
+- **eBay lowest Buy It Now + shipping:** manual review flag on every
+  result — Browse API needs approved production access + keyset, none
+  configured; eBay is never scraped.
+- Dashboard shows Market $ + source (+ saved price / STALE / manual
+  review). One-click start unchanged. Still isolated test queue, no
+  production writes, CardFlow rules untouched.
+- Live sample 2026-12-22: Lightning Bolt M10 #146 Normal market $1.67
+  (feed 2026-12-21), Foil $12.50 separate. Demo Pikachu SVI 049/198 was
+  not found in that TCGCSV set and correctly flagged manual review.
+- Tests: new `tests/test_phase4.py` (recorded live fixture: exact price,
+  foil separate, condition rule, manual paths, 7-day reuse zero-fetch,
+  stale flag, dashboard wiring) plus all prior suites pass.
+- Update: download ZIP from GitHub, replace files, double-click
+  START-CARDFLOW-SYNC-OS.bat. Rollback: delete folder; production untouched.
+
 # V0.3.1 Alpha — Phase 3 clarification: general research engine (2026-12-22)
 
 - Per Dustin's clarification: Sync OS is an independent AI-assisted web

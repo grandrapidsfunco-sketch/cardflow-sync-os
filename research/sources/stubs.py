@@ -12,17 +12,22 @@ class _Stub(SourceModule):
             "Terms check required before any use.")
 
 
-class TcgcsvModule(_Stub):
-    """TCGplayer-related data only via the existing authorized TCGCSV feed
-    (daily catalog/price files CardFlow already uses for beta). Never scrape
-    TCGplayer itself. Pricing rules stay CardFlow's (Phase 4)."""
+class TcgcsvModule(SourceModule):
+    """Phase 4: enabled for PRICING via pricing.py (authorized daily feed,
+    terms in SOURCE-REGISTRY.md). Catalog identity still comes from other
+    modules; this module returns no catalog candidates. Never scrape
+    TCGplayer itself."""
     name = "TCGCSV (authorized feed)"
     games = ("pokemon", "magic", "yu-gi-oh", "one piece")
-    permitted_use = ("Existing authorized feed files only; no TCGplayer scraping, "
-                     "no bypassing access controls. Feed terms/retention to be "
-                     "re-confirmed and recorded before enabling.")
-    status = "terms-check-required"
+    permitted_use = ("Authorized daily feed files only; sync once/24h, "
+                     "check last-updated.txt, custom User-Agent, 100ms gap, "
+                     "store locally, backend only. Permission implicit per "
+                     "TCGCSV FAQ. No TCGplayer scraping. Terms checked 2026-12-22.")
+    status = "enabled"
     priority = 20
+
+    def lookup(self, request):
+        return []  # pricing only (pricing.lookup_price); no catalog claim
 
 
 class TcgdexModule(_Stub):

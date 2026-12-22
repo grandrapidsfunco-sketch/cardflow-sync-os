@@ -80,8 +80,8 @@ assert not r["found"] and r["manual_review"] and "429" in r["note"], r
 # 7. Registry shape: Scryfall enabled; stubs present, not enabled, never fetch
 mods = {m.name: m for m in default_modules(fresh())}
 assert mods["Scryfall API"].status == "enabled"
-for name in ("TCGCSV (authorized feed)", "TCGdex", "YGOPRODeck",
-             "Web search (supported tools)"):
+assert mods["TCGCSV (authorized feed)"].status == "enabled"  # Phase 4 pricing
+for name in ("TCGdex", "YGOPRODeck", "Web search (supported tools)"):
     assert mods[name].status != "enabled" and mods[name].permitted_use, name
 
 # 8. Scryfall module through engine, recorded fixture, then cache-first
