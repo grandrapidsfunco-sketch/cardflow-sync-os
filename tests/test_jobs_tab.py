@@ -14,5 +14,5 @@ assert ct["jobs_done"]==1 and ct["cards_processed"]==3 and ct["cards_waiting"]==
 # persisted across "restart": counter in state table, stats exposes it
 st=s.stats(); assert st["counters"]["cards_processed"]==3
 assert "Total cards processed" in s.PAGE and "Cards waiting" in s.PAGE and "<h3>Jobs</h3>" in s.PAGE
-assert s.VERSION=="0.5.15 Alpha"
+assert s.VERSION=="0.5.16 Alpha"
 print("test_jobs_tab ALL PASS",ct)

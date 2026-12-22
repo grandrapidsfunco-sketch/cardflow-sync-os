@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.15 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.16 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 import cardflow_live
 import updater
 
-VERSION = "0.5.15 Alpha"
+VERSION = "0.5.16 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -216,6 +216,13 @@ def process_one():
     if not row: c.close(); return False
     c.execute("UPDATE jobs SET status='running',updated=? WHERE id=?", (now, row["id"])); c.commit()
     payload = json.loads(row["payload"]); attempts = row["attempts"]
+    if payload.get("kind")=="set":
+        # Live set jobs belong to the poll client; a recovered one was
+        # interrupted and CardFlow requeues it server-side. Never run
+        # it here as a single card (that wedged the worker).
+        c.execute("UPDATE jobs SET status='failed',error=?,updated=? WHERE id=?",
+                  ("Interrupted set job; CardFlow will requeue it",time.time(),row["id"]))
+        c.commit(); c.close(); return True
     try:
         if payload.get("simulate_fail") and attempts < int(payload.get("fail_times", 1)):
             raise RuntimeError("Simulated temporary failure")
@@ -243,7 +250,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.14 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.16 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -260,7 +267,8 @@ def _finish_local(local_id, result):
 
 CLAIM = 100         # max jobs claimed per cycle
 CLAIM_CARDS = 1000  # card budget per poll: multiple set jobs up to ~1000 cards
-WORKERS = 16        # parallel lookups; external fetches still serialize
+WORKERS = 16
+CHUNK_TIMEOUT = float(os.environ.get("SYNC_OS_CHUNK_TIMEOUT","120"))  # watchdog per poll chunk        # parallel lookups; external fetches still serialize
                     # behind the 100ms-gap source locks in pricing/catalog
 
 def _lookup_card(c):
@@ -290,8 +298,47 @@ def _lookup_jobs(jobs):
             tasks.extend(cards)
         else:
             meta.append((job,local["id"],len(tasks),1));tasks.append(payload)
-    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
-        results=list(ex.map(_lookup_card,tasks))
+    # Watchdog: one hung lookup (slow-drip socket, DNS, DB lock) must
+    # never freeze the whole 1000-card chunk with no activity for
+    # minutes (2026-12-22 stall). Daemon threads (a ThreadPoolExecutor
+    # would block process exit/restart on a hung lookup), per-card
+    # deadline; stuck cards come back manual-review, chunk moves on.
+    # Progress logged so dashboard Activity always shows life.
+    import queue as _queue
+    results=[None]*len(tasks)
+    if tasks:
+        work=_queue.Queue(); finished_q=_queue.Queue()
+        for i,t in enumerate(tasks): work.put((i,t))
+        def _run():
+            while True:
+                try: i,t=work.get_nowait()
+                except _queue.Empty: return
+                try: finished_q.put((i,_lookup_card(t)))
+                except Exception as e:
+                    finished_q.put((i,{"found":False,"manual_review":True,
+                        "note":f"Lookup failed ({e}); flagged, will retry."}))
+        for _ in range(min(WORKERS,len(tasks))):
+            threading.Thread(target=_run,daemon=True).start()
+        done_n=0; last_log=time.time(); deadline=time.time()+CHUNK_TIMEOUT
+        while done_n<len(tasks):
+            try:
+                i,r=finished_q.get(timeout=min(5,max(0.1,deadline-time.time())))
+                results[i]=r; done_n+=1
+            except _queue.Empty:
+                pass
+            if done_n<len(tasks) and time.time()-last_log>=15:
+                log("info",f"Working: {done_n}/{len(tasks)} cards checked")
+                last_log=time.time()
+            if done_n<len(tasks) and time.time()>=deadline:
+                stuck=len(tasks)-done_n
+                log("warn",f"Watchdog: {stuck} card lookup(s) stuck "
+                           f">{CHUNK_TIMEOUT}s - flagging them and moving on")
+                for i in range(len(tasks)):
+                    if results[i] is None:
+                        results[i]={"found":False,"manual_review":True,
+                            "note":"Lookup timed out on this computer; "
+                                   "flagged for human check, will retry."}
+                break
     done=[]
     for job,local_id,start,n in meta:
         payload=job.get("payload") or {}
@@ -343,10 +390,11 @@ def _poll_live(cfg, server, token):
             if cur and cur_cards+n>250:chunks.append(cur);cur=[];cur_cards=0
             cur.append(r);cur_cards+=n
         if cur:chunks.append(cur)
-        for chunk in chunks:
+        for ci,chunk in enumerate(chunks):
+            log("info",f"Sending results {ci+1}/{len(chunks)} back to CardFlow")
             try:
                 _request(server, "/api/sync-os/result", token, "POST",
-                         {"results": chunk}, timeout=120)
+                         {"results": chunk}, timeout=45)
             except urllib.error.HTTPError as e:
                 if e.code not in (400, 404, 405):
                     raise
@@ -558,13 +606,13 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.15 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.16 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
 <div class=card><h3>Update</h3>
 <p><small>Checks GitHub for a newer Sync OS. Updating downloads it, backs up this version first, keeps your pairing and card data, and restarts by itself. No more manual ZIP downloads.</small></p>
-<p>You're on <b>V0.5.15 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
+<p>You're on <b>V0.5.16 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
 <button onclick="checkUpdate()">Check for update</button>
 <button class=alt id=upd_btn onclick="applyUpdate()" disabled>Update now</button></div>
 <div class=card><h3>Jobs</h3>
@@ -686,6 +734,12 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
+    try:
+        httpd=ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    except OSError:
+        print(f"Sync OS is already running (port {PORT} in use). "
+              "Close the old black window first, then START again.")
+        return
     recover(); set_state("running")
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=client_loop, daemon=True).start()
@@ -698,7 +752,7 @@ def main():
         print("Not paired yet - double-click START-CARDFLOW-SYNC-OS.bat and "
               "type the pairing code from CardFlow More/Admin settings.")
     print("Ctrl+C to stop.")
-    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    httpd.serve_forever()
 
 
 if __name__ == "__main__":

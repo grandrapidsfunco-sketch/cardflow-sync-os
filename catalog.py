@@ -27,8 +27,16 @@ def _norm(s):
     return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
 
 
+_DB_INIT=set(); _DB_INIT_LOCK=threading.Lock()
 def cache_db(path):
-    c = sqlite3.connect(path, timeout=10); c.row_factory = sqlite3.Row
+    c = sqlite3.connect(path, timeout=30); c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
+    if path in _DB_INIT: return c
+    with _DB_INIT_LOCK:
+        if path in _DB_INIT: return c
+        _cache_init(c); _DB_INIT.add(path); return c
+
+def _cache_init(c):
     c.execute("""CREATE TABLE IF NOT EXISTS catalog(
       internal_id TEXT PRIMARY KEY, game TEXT, name TEXT, set_code TEXT, set_name TEXT,
       collector_number TEXT, finish TEXT, finishes TEXT, rarity TEXT, released_at TEXT,

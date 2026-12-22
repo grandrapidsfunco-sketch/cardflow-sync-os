@@ -164,8 +164,18 @@ def _num_norm(s):
     return "/".join(str(int(p)) if p.isdigit() else p for p in parts if p)
 
 
+_DB_INIT=set(); _DB_INIT_LOCK=threading.Lock()
 def _db(path):
-    c = sqlite3.connect(path, timeout=10); c.row_factory = sqlite3.Row
+    # Schema DDL + commit on EVERY lookup (16 parallel) churned the
+    # shared DB write lock and could stall the chunk. Init once.
+    c = sqlite3.connect(path, timeout=30); c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
+    if path in _DB_INIT: return c
+    with _DB_INIT_LOCK:
+        if path in _DB_INIT: return c
+        _db_init(c); _DB_INIT.add(path); return c
+
+def _db_init(c):
     c.execute("""CREATE TABLE IF NOT EXISTS price_cache(
       cache_key TEXT PRIMARY KEY, game TEXT, name TEXT, set_code TEXT,
       set_name TEXT, number TEXT, finish TEXT, condition TEXT,
@@ -223,7 +233,18 @@ def _feed_mem(key,row):
         _FEED_MEM[key]=(sig,data)
     return data
 
+_FEED_LOCKS={}; _FEED_LOCKS_GUARD=threading.Lock()
+def _feed_lock(key):
+    with _FEED_LOCKS_GUARD:
+        return _FEED_LOCKS.setdefault(key,threading.Lock())
+
 def _feed_json(c, key, url, opener=None, now=None):
+    # Single-flight: 16 threads missing the same set cache used to all
+    # fetch + insert the same big feed JSON at once (DB write pile-up).
+    with _feed_lock(key):
+        return _feed_json_locked(c,key,url,opener,now)
+
+def _feed_json_locked(c, key, url, opener=None, now=None):
     """Daily-feed cache: reuse <24h with zero requests. Older: check
     last-updated.txt first; unchanged feed = reuse, no re-download."""
     now = now or time.time()

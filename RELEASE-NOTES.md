@@ -1,3 +1,10 @@
+# V0.5.16 Alpha — Deadlock watchdog (2026-12-22)
+
+- A hung card lookup can no longer freeze a whole chunk: 120s watchdog flags stuck cards for human check and moves on; progress logged every 15s.
+- Feed downloads are single-flight per set (no 16-way duplicate fetch/DB pile-up); database schema setup runs once, not on every lookup.
+- Restart safety: a second copy exits plainly instead of disturbing the running one; interrupted set jobs are requeued by CardFlow, never run as a single card.
+- Result sends time out at 45s with per-chunk activity logs.
+
 # V0.5.15 Alpha — One-click Update tab (2026-12-22)
 
 - Dashboard Update card: auto-checks GitHub on load, Check for update + Update now buttons.

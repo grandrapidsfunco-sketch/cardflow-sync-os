@@ -9,15 +9,23 @@ Compare candidates,
 verify exact printing (name/set/number/finish), flag conflicts, save with
 source/date/permissions, manual-review flag when no permitted source answers.
 """
-import json, re, sqlite3, time
+import json, re, sqlite3, threading, time
 from .base import norm, ResearchRequest, SourceBlocked, SourceNotEnabled
 from .images import pick_image_ref, empty_image_ref, check_image_link
 
 COMPARE_FIELDS = ("name", "set_code", "set_name", "number", "finish", "rarity")
 
 
+_DB_INIT=set(); _DB_INIT_LOCK=threading.Lock()
 def _db(path):
-    c = sqlite3.connect(path, timeout=10); c.row_factory = sqlite3.Row
+    c = sqlite3.connect(path, timeout=30); c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
+    if path in _DB_INIT: return c
+    with _DB_INIT_LOCK:
+        if path in _DB_INIT: return c
+        _db_init(c); _DB_INIT.add(path); return c
+
+def _db_init(c):
     c.execute("""CREATE TABLE IF NOT EXISTS research_cache(
       cache_key TEXT PRIMARY KEY, candidate TEXT, source TEXT,
       permissions TEXT, collected_at REAL, verified_at REAL)""")
