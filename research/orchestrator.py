@@ -9,7 +9,7 @@ Compare candidates,
 verify exact printing (name/set/number/finish), flag conflicts, save with
 source/date/permissions, manual-review flag when no permitted source answers.
 """
-import json, sqlite3, time
+import json, re, sqlite3, time
 from .base import norm, ResearchRequest, SourceBlocked, SourceNotEnabled
 from .images import pick_image_ref, empty_image_ref, check_image_link
 
@@ -39,10 +39,15 @@ def _finish_norm(f):
     return _FINISH_ALIASES.get(n, n)
 
 
+def _clean_name(n):
+    n = re.sub(r"\s+-\s+[^\-]*\d[^\-]*$", "", str(n or "")).strip()
+    n = re.sub(r"\s*\([^)]*\d[^)]*\)\s*$", "", n).strip()
+    return re.sub(r"\s*\([A-Z]{1,4}\)\s*$", "", n).strip()
+
 def verify(request, cand):
     """Exact-printing check. Returns list of mismatch reasons ([] = exact)."""
     bad = []
-    if norm(cand.name) != norm(request.name):
+    if norm(_clean_name(cand.name)) != norm(_clean_name(request.name)):
         bad.append(f"name '{cand.name}' != '{request.name}'")
     # Set may arrive as code OR full name (catalog jobs used the name):
     # exact if candidate code/name matches either requested value.
@@ -52,7 +57,9 @@ def verify(request, cand):
         bad.append(f"set '{cand.set_code or cand.set_name}' != '{request.set_code or request.set_name}'")
     if request.number and norm(cand.number) != norm(request.number):
         bad.append(f"number '{cand.number}' != '{request.number}'")
-    if request.finish and cand.finish and \
+    ygo_generic = norm(request.game) == "yugioh" and \
+        str(request.finish or "").strip().lower() in ("", "normal", "nonfoil", "non-foil", "regular")
+    if request.finish and cand.finish and not ygo_generic and \
             _finish_norm(cand.finish) != _finish_norm(request.finish):
         bad.append(f"finish '{cand.finish}' != '{request.finish}'")
     return bad

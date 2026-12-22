@@ -143,6 +143,16 @@ def finish_subtypes(game, finish):
 
 NEAR_MINT = {"", "near mint", "nm", "mint", "near-mint"}
 
+YGO_EDITIONS = ("Unlimited", "Limited", "1st Edition", "Normal")
+
+def _ygo_generic(game, finish_in):
+    """Yu-Gi-Oh feed finishes are editions (Unlimited/Limited/1st
+    Edition), never 'Normal'. A generic Normal/blank request means
+    edition unspecified: identity/photo verify by exact number, price
+    only when exactly one edition exists - never guess an edition."""
+    return _norm(game) == "yugioh" and str(finish_in or "").strip().lower() in (
+        "", "normal", "nonfoil", "non-foil", "regular")
+
 
 def _norm(s):
     return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
@@ -346,6 +356,10 @@ def _clean_card_name(name):
     n = str(name or "").strip()
     n = re.sub(r"\s+-\s+[^\-]*\d[^\-]*$", "", n).strip()
     n = re.sub(r"\s*\([^)]*\d[^)]*\)\s*$", "", n).strip()
+    # Yu-Gi-Oh promo rarity suffix: 'Trishula ... (UTR)' - rarity token,
+    # not part of the card name. Short all-caps parenthetical only;
+    # variant words (Parallel/SP) outside parens are kept.
+    n = re.sub(r"\s*\([A-Z]{1,4}\)\s*$", "", n).strip()
     return n
 
 
@@ -455,27 +469,33 @@ def lookup_identity(payload, db_path, opener=None, now=None):
                            "Manual review; nothing guessed.")
         product, ext = exact[0]
         finish = ""
-        if subtypes:
+        editions = []
+        if subtypes or _ygo_generic(game, finish_in):
             prices, feed_updated = _feed_json(
                 c, f"prices:{cat}:{group['groupId']}",
                 f"{BASE}/tcgplayer/{cat}/{group['groupId']}/prices", opener, now)
             avail = [r.get("subTypeName") for r in prices
                      if r.get("productId") == product["productId"]]
-            avail_by_norm = {_norm(st): st for st in avail if st}
-            hit = [avail_by_norm[_norm(st)] for st in subtypes
-                   if _norm(st) in avail_by_norm]
-            if avail and not hit:
-                return _manual(f"'{name}' #{number} has no '{subtypes[0]}' "
-                               f"finish in TCGCSV (available: "
-                               f"{', '.join(sorted(set(avail)))}). "
-                               "No substitute finish used; manual review.")
-            finish = hit[0] if hit else ""
+            editions = sorted({st for st in avail if st})
+            if _ygo_generic(game, finish_in):
+                # Exact number verified identity; edition unspecified.
+                finish = editions[0] if len(editions) == 1 else ""
+            else:
+                avail_by_norm = {_norm(st): st for st in avail if st}
+                hit = [avail_by_norm[_norm(st)] for st in subtypes
+                       if _norm(st) in avail_by_norm]
+                if avail and not hit:
+                    return _manual(f"'{name}' #{number} has no '{subtypes[0]}' "
+                                   f"finish in TCGCSV (available: "
+                                   f"{', '.join(editions)}). "
+                                   "No substitute finish used; manual review.")
+                finish = hit[0] if hit else ""
         return {"found": True, "manual_review": False,
                 "game": payload.get("game"), "name": product["name"],
                 "set": group["name"],
                 "set_code": group.get("abbreviation") or set_code,
                 "number": str(ext.get("Number") or number),
-                "finish": finish,
+                "finish": finish, "editions": editions,
                 "rarity": ext.get("Rarity", "") or "",
                 "product_id": product["productId"],
                 "category_id": cat, "group_id": group["groupId"],
@@ -525,9 +545,18 @@ def _fetch_price(c, payload, game, name, set_code, set_name, number,
     prices, feed_updated = _feed_json(
         c, f"prices:{cat}:{group['groupId']}",
         f"{BASE}/tcgplayer/{cat}/{group['groupId']}/prices", opener, now)
+    if _ygo_generic(game, payload.get("finish")):
+        subtypes = list(YGO_EDITIONS)
     wanted = {_norm(st): i for i, st in enumerate(subtypes)}
     rows = [r for r in prices if r.get("productId") == product["productId"]
             and _norm(r.get("subTypeName")) in wanted]
+    if _ygo_generic(game, payload.get("finish")):
+        eds = sorted({r.get("subTypeName") for r in rows if r.get("subTypeName")})
+        if len(eds) > 1:
+            return _manual(f"'{name}' #{number} has {len(eds)} editions "
+                           f"({', '.join(eds)}) and no edition was "
+                           "specified - price needs a human check, "
+                           "identity/photo still verified.")
     rows.sort(key=lambda r: wanted[_norm(r.get("subTypeName"))])
     if not rows:
         avail = sorted({r.get("subTypeName") for r in prices

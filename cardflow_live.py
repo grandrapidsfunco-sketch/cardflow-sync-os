@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live CardFlow connection for Sync OS (V0.5.13).
+"""Live CardFlow connection for Sync OS (V0.5.14).
 
 Server contract (cardflow-beta V0.12.386):
   POST {LIVE_URL}/api/sync-os/pair      {code, name} -> {device_id, token, owner}
@@ -14,7 +14,7 @@ module's live endpoints.
 """
 import json, os, urllib.error, urllib.request
 
-VERSION = "0.5.13"
+VERSION = "0.5.14"
 LIVE_URL = os.environ.get(
     "SYNC_OS_LIVE_URL",
     "https://cardflow-beta-production.up.railway.app").rstrip("/")
