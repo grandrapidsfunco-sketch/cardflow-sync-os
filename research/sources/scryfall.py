@@ -37,7 +37,8 @@ class ScryfallModule(SourceModule):
             set_code=r.get("set_code", ""), set_name=r.get("set", ""),
             number=str(r.get("number", "")), finish=r.get("finish", ""),
             rarity=r.get("rarity", ""), image_url=r.get("image_url", ""),
-            image_rights=r.get("image_rights", ""), source_url=r.get("source_url", ""),
+            image_rights=r.get("image_rights", ""), language=r.get("language", ""),
+            artwork_id=r.get("artwork_id", ""), source_url=r.get("source_url", ""),
             permissions=self.permitted_use, confidence=r.get("confidence", 1.0),
             collected_at=r.get("collected_at") or time.time(),
             extra={"catalog_cached": bool(r.get("cached"))})]

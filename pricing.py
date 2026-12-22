@@ -14,20 +14,44 @@ Terms/format checked 2026-12-22, see SOURCE-REGISTRY.md:
 - Exact printing only: game category + set (abbreviation or exact set name)
   + card name + collector number + finish subType. Ambiguous/missing =
   manual review, nothing invented, no substitute finish/printing.
-- 7-day reuse: a saved price <=7 days old is reused with no fetch.
-  Older = refresh; if refresh fails, the old price returns flagged stale.
+- Refresh policy (Dustin, 2026-12-22): default every 48 hours,
+  configurable 24h / 48h / 72h / 7d / manual-only. A price inside its
+  window is reused with no fetch. Refresh jobs are distributed over time
+  (never all at once), owned/listed cards first, using bulk group feed
+  files - one bulk file refreshes a whole set, catalog data is never
+  re-downloaded for a price update. If a refresh is unavailable the last
+  known price is retained and returned with its age plainly shown.
+- A refreshed market price NEVER auto-revises a live listing price.
+  Listing prices change only when Dustin/seller approves.
 - eBay lowest Buy It Now + shipping: no authorized source configured
   (Browse API needs approved production access + keyset). Flagged manual
   review; eBay is never scraped.
 """
 import json, re, sqlite3, threading, time, urllib.request, urllib.error
 
-VERSION = "0.4.0"
-USER_AGENT = "CardFlowSyncOS/0.4.0 (Grand Rapids Fun Co.; pricing lookup)"
+VERSION = "0.4.1"
+USER_AGENT = "CardFlowSyncOS/0.4.1 (Grand Rapids Fun Co.; pricing lookup)"
 BASE = "https://tcgcsv.com"
 MIN_GAP = 0.1          # docs: include time.sleep(100ms) in update loop
 FEED_CACHE_S = 24 * 3600
-PRICE_REUSE_S = 7 * 24 * 3600
+REFRESH_POLICIES = {"24h": 24*3600, "48h": 48*3600, "72h": 72*3600,
+                    "7d": 7*24*3600, "manual": None}
+DEFAULT_REFRESH_POLICY = "48h"
+PRICE_REUSE_S = REFRESH_POLICIES[DEFAULT_REFRESH_POLICY]
+NEVER_AUTO_REVISE_LISTING = True
+
+
+def refresh_window(policy=None):
+    """Seconds between refreshes, or None for manual-only. Unknown = 48h."""
+    return REFRESH_POLICIES.get(str(policy or DEFAULT_REFRESH_POLICY).lower(),
+                                PRICE_REUSE_S)
+
+
+def age_label(collected_at, now=None):
+    secs = max(0, (now or time.time()) - (collected_at or 0))
+    if secs < 3600: return f"{int(secs//60)}m old"
+    if secs < 86400: return f"{secs/3600:.1f}h old".replace(".0h", "h")
+    return f"{secs/86400:.1f}d old".replace(".0d", "d")
 _lock = threading.Lock()
 _last_call = [0.0]
 
@@ -63,9 +87,20 @@ def _db(path):
       set_name TEXT, number TEXT, finish TEXT, condition TEXT,
       market_price REAL, low_price REAL, mid_price REAL, product_id INTEGER,
       sub_type TEXT, source TEXT, source_url TEXT, feed_updated TEXT,
-      collected_at REAL)""")
+      collected_at REAL, image_url TEXT, image_rights TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS tcgcsv_feed_cache(
       cache_key TEXT PRIMARY KEY, data TEXT, feed_updated TEXT, fetched_at REAL)""")
+    cols = [r[1] for r in c.execute("PRAGMA table_info(price_cache)")]
+    for col, typ in (("image_url","TEXT"),("image_rights","TEXT"),
+                     ("owned","INTEGER DEFAULT 0"),("listed","INTEGER DEFAULT 0"),
+                     ("category_id","INTEGER"),("group_id","INTEGER"),
+                     ("refresh_policy","TEXT")):
+        if col not in cols:
+            c.execute(f"ALTER TABLE price_cache ADD COLUMN {col} {typ}")
+    c.execute("""CREATE TABLE IF NOT EXISTS price_refresh_queue(
+      cache_key TEXT PRIMARY KEY, due_at REAL, priority INTEGER,
+      category_id INTEGER, group_id INTEGER, status TEXT DEFAULT 'pending',
+      created_at REAL)""")
     c.commit(); return c
 
 
@@ -123,7 +158,7 @@ def _ebay_manual():
                     "never scraped."}
 
 
-def _result(row, cached, stale=False):
+def _result(row, cached, stale=False, now=None, policy=None):
     return {"found": True, "cached": cached, "stale": stale,
             "market_price": row["market_price"], "low_price": row["low_price"],
             "mid_price": row["mid_price"], "currency": "USD",
@@ -133,11 +168,24 @@ def _result(row, cached, stale=False):
                                "it centers roughly on Near Mint/Lightly Played. "
                                "Shown for Near Mint only.",
             "source": row["source"], "source_url": row["source_url"],
+            "product_page_url": row["source_url"],
+            "original_image_url": row.get("image_url", "") if isinstance(row, dict) else "",
+            "image_rights": (row.get("image_rights", "") if isinstance(row, dict) else "") or
+                "TCGCSV imageUrl reference only - rights not verified for "
+                "download/store/display; verify before display",
             "feed_updated": row["feed_updated"],
             "collected_at": row["collected_at"],
-            "age_days": round((time.time() - row["collected_at"]) / 86400, 2),
+            "age_days": round(((now or time.time()) - row["collected_at"]) / 86400, 2),
+            "price_age": age_label(row["collected_at"], now),
+            "price_age_hours": round(((now or time.time()) - row["collected_at"]) / 3600, 2),
+            "refresh_policy": policy or DEFAULT_REFRESH_POLICY,
+            "refresh_due_at": (row["collected_at"] + refresh_window(policy)
+                               if refresh_window(policy) else None),
+            "listing_price_action": "none - refreshed market prices never "
+                                    "auto-revise live listing prices",
             **({"note": "Price is over 7 days old and refresh failed - "
-                        "flagged stale, verify before listing."} if stale else {}),
+                        "last known price kept, flagged stale (" + age_label(row["collected_at"], now) +
+                        "), verify before listing."} if stale else {}),
             "ebay": _ebay_manual()}
 
 
@@ -164,6 +212,10 @@ def lookup_price(payload, db_path, opener=None, now=None):
     if not (name and number and (set_code or set_name)):
         return _manual("Pricing needs exact name, set, and collector number. "
                        "Nothing guessed; manual review.")
+    policy = str(payload.get("price_refresh") or DEFAULT_REFRESH_POLICY).lower()
+    if policy not in REFRESH_POLICIES:
+        policy = DEFAULT_REFRESH_POLICY
+    window = refresh_window(policy)
     condition = "Near Mint"
     key = "|".join([game, _norm(set_code or set_name), _num_norm(number),
                     _norm(subtypes[0]), _norm(name), _norm(condition)])
@@ -171,20 +223,27 @@ def lookup_price(payload, db_path, opener=None, now=None):
     try:
         row = c.execute("SELECT * FROM price_cache WHERE cache_key=?",
                         (key,)).fetchone()
-        if row and now - row["collected_at"] <= PRICE_REUSE_S:
-            return _result(dict(row), cached=True)   # 7-day reuse, no fetch
+        if row and (window is None or now - row["collected_at"] <= window):
+            # inside refresh window (or manual-only): reuse, no fetch.
+            # Owned/listed flags still update for refresh priority.
+            c.execute("UPDATE price_cache SET owned=?, listed=?, refresh_policy=? "
+                      "WHERE cache_key=?",
+                      (1 if payload.get("owned") else row["owned"],
+                       1 if payload.get("listed") else row["listed"], policy, key))
+            c.commit()
+            return _result(dict(row), cached=True, now=now, policy=policy)
         try:
             fresh = _fetch_price(c, payload, game, name, set_code, set_name,
                                  number, subtypes, condition, key, opener, now)
         except Exception as e:
             if row:  # refresh failed: old price, plainly flagged stale
-                return _result(dict(row), cached=True, stale=True)
+                return _result(dict(row), cached=True, stale=True, now=now, policy=policy)
             return _manual(f"TCGCSV lookup failed ({e}). Manual review; "
                            "nothing invented.")
         if fresh.get("found"):
             return fresh
         if row:
-            return _result(dict(row), cached=True, stale=True)
+            return _result(dict(row), cached=True, stale=True, now=now, policy=policy)
         return fresh
     finally:
         c.close()
@@ -252,9 +311,75 @@ def _fetch_price(c, payload, game, name, set_code, set_name, number,
            "mid_price": r.get("midPrice"), "product_id": product["productId"],
            "sub_type": r["subTypeName"], "source": "TCGCSV (authorized feed)",
            "source_url": product.get("url", ""), "feed_updated": feed_updated,
-           "collected_at": now}
-    c.execute("""INSERT OR REPLACE INTO price_cache VALUES
-      (:cache_key,:game,:name,:set_code,:set_name,:number,:finish,:condition,
-       :market_price,:low_price,:mid_price,:product_id,:sub_type,:source,
-       :source_url,:feed_updated,:collected_at)""", rec); c.commit()
-    return _result(rec, cached=False)
+           "collected_at": now, "owned": 1 if payload.get("owned") else 0,
+           "listed": 1 if payload.get("listed") else 0,
+           "category_id": cat, "group_id": group["groupId"],
+           "refresh_policy": str(payload.get("price_refresh") or DEFAULT_REFRESH_POLICY).lower(),
+           "image_url": product.get("imageUrl", ""),
+           "image_rights": "TCGCSV imageUrl reference only - rights not "
+                           "verified for download/store/display; verify before display"}
+    cols = [r[1] for r in c.execute("PRAGMA table_info(price_cache)")]
+    use = [k for k in rec if k in cols]
+    c.execute(f"INSERT OR REPLACE INTO price_cache({','.join(use)}) VALUES "
+              f"({','.join(':'+k for k in use)})", rec); c.commit()
+    return _result(rec, cached=False, now=now, policy=rec.get("refresh_policy"))
+
+
+def plan_refresh_jobs(db_path, now=None, spread_hours=24, policy=None):
+    """Queue due price refreshes distributed over time, owned/listed first.
+
+    Bulk-first: jobs are grouped by (category, group) so one bulk feed file
+    refreshes every due card in that set - no per-card catalog re-download.
+    Manual-only policy queues nothing. Returns the planned jobs."""
+    now = now or time.time()
+    c = _db(db_path)
+    try:
+        rows = [dict(r) for r in c.execute("SELECT * FROM price_cache")]
+        due = []
+        for r in rows:
+            pol = policy or r.get("refresh_policy") or DEFAULT_REFRESH_POLICY
+            win = refresh_window(pol)
+            if win is None:
+                continue
+            if now - r["collected_at"] >= win:
+                # priority: listed+owned 0, listed 1, owned 2, other 3
+                pri = (0 if r.get("listed") and r.get("owned") else
+                       1 if r.get("listed") else 2 if r.get("owned") else 3)
+                due.append((pri, r["collected_at"], r))
+        due.sort(key=lambda t: (t[0], t[1]))
+        # distribute evenly across the spread window; bulk groups share a slot
+        groups = {}
+        for pri, _, r in due:
+            groups.setdefault((r.get("category_id"), r.get("group_id")), []).append((pri, r))
+        ordered = sorted(groups.items(), key=lambda kv: min(p for p, _ in kv[1]))
+        jobs, n = [], max(1, len(ordered))
+        for i, ((cat, grp), items) in enumerate(ordered):
+            slot = now + (spread_hours * 3600) * i / n
+            for pri, r in items:
+                c.execute("INSERT OR REPLACE INTO price_refresh_queue VALUES "
+                          "(?,?,?,?,?,'pending',?)",
+                          (r["cache_key"], slot, pri, cat, grp, now))
+                jobs.append({"cache_key": r["cache_key"], "name": r["name"],
+                             "due_at": slot, "priority": pri,
+                             "category_id": cat, "group_id": grp,
+                             "bulk_group": f"{cat}:{grp}"})
+        c.commit()
+        return jobs
+    finally:
+        c.close()
+
+
+def due_refresh_jobs(db_path, now=None, max_per_minute=30):
+    """Jobs due now, rate-limited: at most max_per_minute handed out, so
+    refresh traffic stays spread out and inside source rate limits
+    (TCGCSV also enforces 100ms between requests in _fetch)."""
+    now = now or time.time()
+    c = _db(db_path)
+    try:
+        rows = c.execute(
+            "SELECT * FROM price_refresh_queue WHERE status='pending' "
+            "AND due_at<=? ORDER BY priority, due_at LIMIT ?",
+            (now, max(0, int(max_per_minute)))).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        c.close()

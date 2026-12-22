@@ -7,7 +7,7 @@ engine, not a scraper targeting TCGplayer or any single site: no bypassing
 CAPTCHA, authentication, access restrictions, or rate limits — a blocked or
 unpermitted source means manual review, not a workaround.
 
-## Module registry (V0.4.0)
+## Module registry (V0.4.1)
 | Module | Games | Status |
 |---|---|---|
 | Scryfall API | Magic | **enabled** (terms below) |
@@ -18,7 +18,11 @@ unpermitted source means manual review, not a workaround.
 | Web search (supported tools) | all | disabled until configured |
 
 - **TCGCSV:** enabled for pricing in Phase 4 — full terms below. Never
-  scrape TCGplayer itself.
+  scrape TCGplayer itself. TCGplayer is a primary research target via
+  permitted routes only — see **TCGPLAYER-RESEARCH.md** (ranked options:
+  TCGCSV feed, Level 4 seller CSV, direct TCGplayer permission/affiliate
+  ask, supported-search discovery, licensed providers; scraping and
+  scraping-by-proxy are never used).
 - **TCGdex / YGOPRODeck:** public API candidates. Access, rate limits,
   retention, commercial use, and image rights checked + recorded here
   before enabling. Yu-Gi-Oh exact printed card number identifies reprint.
@@ -76,7 +80,15 @@ unpermitted source means manual review, not a workaround.
   (abbreviation or exact set name) → product matched by exact name +
   collector number in `extendedData` → price row matched by `productId` +
   `subTypeName` (finish: Normal/Foil/Holofoil/Reverse Holofoil/…). Product
-  URL saved as source link. Image URLs are **not** taken or redistributed.
+  URL saved as product-page link. The product `imageUrl` is saved as the
+  **original image URL reference, separate from the product-page URL**,
+  with rights status "reference only — rights not verified for
+  download/store/display". Images are never downloaded, mirrored, or
+  re-served on this basis (Dustin image rule, 2026-12-22; see
+  TCGPLAYER-RESEARCH.md). Permission honesty: TCGCSV's "implicit"
+  permission is from TCGCSV, not documented TCGplayer authorization to
+  redistribute — internal research/pricing use, source+date labeled, no
+  republishing the feed.
 - **Endpoints:** `https://tcgcsv.com/last-updated.txt`,
   `/tcgplayer/{categoryId}/groups`,
   `/tcgplayer/{categoryId}/{groupId}/products`,
@@ -92,7 +104,7 @@ unpermitted source means manual review, not a workaround.
     100ms sleep between requests or IP throttled 10 minutes; more than
     10,000 requests/24h may be banned; price archives have extra
     restrictions (we don't use archives). We send
-    `CardFlowSyncOS/0.4.0 (Grand Rapids Fun Co.; pricing lookup)`,
+    `CardFlowSyncOS/0.4.1 (Grand Rapids Fun Co.; pricing lookup)`,
     enforce 100ms gap, cache feed files locally 24h, stop on 403/429.
   - FAQ: https://tcgcsv.com/faq — "How do I get permission to use
     TCGCSV? You don't. Permission is implicit." No attribution rules
@@ -108,9 +120,14 @@ unpermitted source means manual review, not a workaround.
   Sync OS therefore returns it only for Near Mint (or unspecified,
   labeled with that basis), and flags every other condition for manual
   review. A Near Mint price is never substituted for another condition.
-- **Reuse/stale:** saved price reused up to 7 days with no fetch (source +
-  feed date + collection date saved). Older than 7 days → refresh; if
-  refresh fails, old price returns plainly flagged **stale**.
+- **Refresh policy (Dustin, 2026-12-22):** default refresh every **48h**,
+  configurable **24h / 48h / 72h / 7d / manual-only**. Inside the window
+  the saved price is reused with no fetch. Refresh jobs are distributed
+  over time, **owned/listed first**, bulk-grouped by set (one bulk feed
+  file per set; catalog never re-downloaded for a price update), rate
+  limits respected (100ms gap, capped job handout). Refresh unavailable
+  → **last known price retained, age shown, flagged stale**. A refreshed
+  market price **never auto-revises a live listing price**.
 - **Exactness:** ambiguous set/product, unavailable finish, empty market
   price, or missing set/number = manual review. No substitute printing,
   finish, or condition. Nothing invented.

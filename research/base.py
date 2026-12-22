@@ -25,6 +25,8 @@ class ResearchRequest:
     number: str = ""
     finish: str = ""
     condition: str = ""
+    language: str = ""
+    artwork_id: str = ""
 
     @classmethod
     def from_payload(cls, p):
@@ -34,7 +36,9 @@ class ResearchRequest:
                    set_name=str(p.get("set_name") or p.get("set") or "").strip(),
                    number=str(p.get("number", "")).strip(),
                    finish=str(p.get("finish", "")).strip(),
-                   condition=str(p.get("condition", "")).strip())
+                   condition=str(p.get("condition", "")).strip(),
+                   language=str(p.get("language", "")).strip(),
+                   artwork_id=str(p.get("artwork_id", "")).strip())
 
     def cache_key(self):
         return "|".join(norm(x) for x in
@@ -53,9 +57,11 @@ class Candidate:
     number: str = ""
     finish: str = ""
     rarity: str = ""
-    image_url: str = ""
+    image_url: str = ""          # original image URL, separate from source_url
     image_rights: str = ""
-    source_url: str = ""
+    language: str = ""
+    artwork_id: str = ""
+    source_url: str = ""         # product-page URL
     permissions: str = ""        # permitted-use note for this data
     confidence: float = 0.0
     collected_at: float = 0.0

@@ -11,8 +11,8 @@ Terms/rate limits checked 2026-12-22, see SOURCE-REGISTRY.md.
 """
 import json, os, re, sqlite3, threading, time, urllib.request, urllib.error
 
-VERSION = "0.4.0"
-USER_AGENT = "CardFlowSyncOS/0.4.0 (Grand Rapids Fun Co.; catalog lookup)"
+VERSION = "0.4.1"
+USER_AGENT = "CardFlowSyncOS/0.4.1 (Grand Rapids Fun Co.; catalog lookup)"
 API = "https://api.scryfall.com"
 MIN_GAP = 0.1  # 100ms, /cards/{set}/{number} is 10/sec class
 _lock = threading.Lock()
@@ -75,6 +75,7 @@ def _record(card, finish):
         "finish": finish, "finishes": card.get("finishes", []),
         "rarity": card.get("rarity"), "released_at": card.get("released_at"),
         "language": card.get("lang", "en"), "scryfall_id": card["id"],
+        "artwork_id": card.get("illustration_id") or card.get("artist") or "",
         "oracle_id": card.get("oracle_id"), "tcgplayer_id": card.get("tcgplayer_id"),
         "image_url": img,
         "image_rights": "URL reference only - not downloaded/redistributed; "
@@ -139,8 +140,10 @@ def lookup_magic(payload, db_path, opener=None, force_refresh=False):
                         "set": row["set_name"], "set_code": row["set_code"],
                         "number": row["collector_number"], "finish": row["finish"],
                         "rarity": row["rarity"], "image_url": row["image_url"],
+                        "language": row["language"],
                         "image_rights": row["image_rights"], "source_url": row["source_url"],
-                        "verified_at": row["verified_at"], "confidence": row["confidence"]}
+                        "verified_at": row["verified_at"], "confidence": row["confidence"],
+                        "artwork_id": (json.loads(row["data"] or "{}").get("illustration_id") or "")}
         status, card = _fetch(set_code, number, opener)
         if status == 404 or not card:
             return {**base, "found": False, "confidence": 0,
@@ -159,6 +162,7 @@ def lookup_magic(payload, db_path, opener=None, force_refresh=False):
                 "set": rec["set_name"], "set_code": rec["set_code"],
                 "number": rec["collector_number"], "finish": finish,
                 "rarity": rec["rarity"], "image_url": rec["image_url"],
+                "language": rec.get("language",""), "artwork_id": rec.get("artwork_id",""),
                 "image_rights": rec["image_rights"], "source_url": rec["source_url"],
                 "verified_at": rec.get("verified_at"), "confidence": 1.0,
                 **({"conflicts_flagged": conflicts} if conflicts else {})}

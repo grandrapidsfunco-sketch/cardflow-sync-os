@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.4.0 Alpha - Phase 4: TCGCSV pricing.
+"""CardFlow Sync OS V0.4.1 Alpha - Phase 4: TCGCSV pricing.
 
 Local dashboard + SQLite job queue (Phase 1) PLUS a device client that polls
 an ISOLATED test queue server (test_server.py, simulated cloud), processes
@@ -13,7 +13,7 @@ import json, os, sqlite3, threading, time, urllib.request, urllib.error, uuid, h
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-VERSION = "0.4.0 Alpha"
+VERSION = "0.4.1 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -252,7 +252,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.4.0 Alpha · Phase 4 · Prices: TCGCSV authorized feed (7-day reuse) · Catalog: Scryfall module live (Magic) · eBay price manual review — not live CardFlow</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.4.1 Alpha · Phase 4 · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · Catalog: Scryfall module live (Magic) · eBay price manual review — not live CardFlow</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
@@ -279,7 +279,7 @@ sync.textContent=d.last_sync?('Last sync: '+new Date(d.last_sync*1000).toLocaleT
  +' · Jobs from test server done: '+d.remote_done):'No sync yet. Double-click START-CARDFLOW-SYNC-OS.bat to connect.';
 jobs.innerHTML=d.jobs.map(j=>{let p={},r={};try{p=JSON.parse(j.payload)}catch(e){}try{r=JSON.parse(j.result||'{}')}catch(e){}
 return '<tr><td>'+esc(p.name||'?')+' '+esc(p.number||'')+'</td><td>'+esc(j.status)+'</td><td>'
-+(j.status==='done'?(r.found?('Found · '+esc(r.set||'')+' #'+esc(r.number||'')+(r.pricing&&r.pricing.found?(' · Market $'+Number(r.pricing.market_price).toFixed(2)+' ('+esc(r.pricing.source)+(r.pricing.stale?', STALE':'')+(r.pricing.cached?', saved price':'')+')'):(r.pricing?' · Price: manual review':''))+(r.simulated?' · simulated':' · '+esc(r.source||'verified'))):esc(r.note||'Not found (nothing invented)')):esc(j.error||''))+'</td></tr>'}).join('')
++(j.status==='done'?(r.found?('Found · '+esc(r.set||'')+' #'+esc(r.number||'')+(r.pricing&&r.pricing.found?(' · Market $'+Number(r.pricing.market_price).toFixed(2)+' ('+esc(r.pricing.source)+(r.pricing.price_age?', '+esc(r.pricing.price_age):'')+(r.pricing.stale?', STALE - last known price kept':'')+')'):(r.pricing?' · Price: manual review':''))+(r.original_image_url?' · image ref saved':' · image: '+(r.image_status||'missing'))+(r.simulated?' · simulated':' · '+esc(r.source||'verified'))):esc(r.note||'Not found (nothing invented)')):esc(j.error||''))+'</td></tr>'}).join('')
 ||'<tr><td colspan=3>No jobs yet</td></tr>';
 log.innerHTML=d.log.map(l=>'<div><small>'+new Date(l.ts*1000).toLocaleTimeString()+'</small> '+esc(l.msg)+'</div>').join('')}
 load();setInterval(load,2000)</script></body></html>"""

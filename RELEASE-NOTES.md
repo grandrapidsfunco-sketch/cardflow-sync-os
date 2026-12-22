@@ -1,3 +1,22 @@
+# V0.4.1 Alpha — TCGplayer research + image refs + 48h pricing (2026-12-22)
+
+- **TCGPLAYER-RESEARCH.md**: permitted TCGplayer routes ranked — TCGCSV
+  feed (in use), Level 4 seller CSV (future), direct permission/affiliate
+  ask, supported-search discovery, licensed providers with due-diligence
+  questions. No scraping/bypass; no accounts/signups/spending.
+- **Image references**: every catalog record attempts an original image
+  URL from a permitted source, separate from product-page URL, verified
+  exact card/set/number/language/artwork, reused when verified,
+  broken-link check + recovery, reference-only unless rights permit
+  download/store/display, returned to CardFlow (`research/images.py`).
+  TCGCSV results now carry the image URL reference too.
+- **Pricing refresh**: default 48h, configurable 24/48/72h/7d/manual;
+  distributed refresh jobs, owned/listed priority, bulk set feed files,
+  rate caps, unavailable refresh keeps last price with age shown
+  (dashboard), no catalog re-download on price update, never auto-revise
+  live listing prices.
+- Tests: new `tests/test_images_pricing_refresh.py`; all prior suites pass.
+
 # V0.4.0 Alpha — Phase 4: TCGCSV pricing (2026-12-22)
 
 - Real market prices via the **TCGCSV authorized daily feed** (never

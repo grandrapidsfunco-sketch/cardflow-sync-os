@@ -4,6 +4,7 @@ source/date/permissions, manual-review flag when no permitted source answers.
 """
 import json, sqlite3, time
 from .base import norm, ResearchRequest, SourceBlocked, SourceNotEnabled
+from .images import pick_image_ref, empty_image_ref, check_image_link
 
 COMPARE_FIELDS = ("name", "set_code", "set_name", "number", "finish", "rarity")
 
@@ -44,14 +45,22 @@ class ResearchEngine:
     def describe_sources(self):
         return [m.describe() for m in self.modules]
 
-    def research(self, payload):
+    def research(self, payload, _bypass_cache=False):
         req = payload if isinstance(payload, ResearchRequest) else ResearchRequest.from_payload(payload)
         key = req.cache_key()
         c = _db(self.db_path)
         try:
             row = c.execute("SELECT * FROM research_cache WHERE cache_key=?", (key,)).fetchone()
-            if row:  # verified before: reuse, no repeat search
+            if row and not _bypass_cache:  # verified before: reuse, no repeat search
                 cand = json.loads(row["candidate"])
+                ref = cand.get("image_ref", {})
+                if not ref.get("image_verified") and \
+                        time.time() - ref.get("image_attempted_at", 0) > 7 * 86400:
+                    # every record attempts an image; a missing/broken image is
+                    # retried after 7 days, not on every lookup (no repeat search)
+                    fresh = self.research(req, _bypass_cache=True)
+                    if fresh.get("found"):
+                        return fresh
                 return self._result(req, cand, cached=True, sources_tried=[])
             tried, blocked, pending, exact, rejected = [], [], [], [], []
             for m in self.modules:
@@ -82,6 +91,10 @@ class ResearchEngine:
                 return {"found": False, "simulated": False, "manual_review": True,
                         "game": req.game, "name": req.name, "confidence": 0,
                         "sources_tried": tried, "note": reason,
+                        **empty_image_ref(status="missing",
+                            note="No verified catalog record, so no image "
+                                 "reference saved. Flagged for manual review."),
+                        "product_page_url": "",
                         "collected_at": time.time()}
             exact.sort(key=lambda cb: (-cb[0].confidence, cb[0].source))
             best = exact[0][0]
@@ -95,6 +108,7 @@ class ResearchEngine:
                               (time.time(), key, f, json.dumps(list(vals.values())),
                                ", ".join(cd.source for cd, _ in exact)))
             cand = best.to_dict()
+            cand["image_ref"] = pick_image_ref(req, [cd for cd, _ in exact])
             c.execute("INSERT OR REPLACE INTO research_cache VALUES(?,?,?,?,?,?)",
                       (key, json.dumps(cand), best.source, best.permissions,
                        best.collected_at or time.time(), time.time())); c.commit()
@@ -104,15 +118,61 @@ class ResearchEngine:
         finally:
             c.close()
 
+    def check_and_recover_image(self, payload, opener=None):
+        """Broken-link check on the saved verified image reference. Broken =
+        re-research permitted sources for a replacement; never keep a broken
+        URL marked verified, never substitute a wrong-card image."""
+        req = payload if isinstance(payload, ResearchRequest) else ResearchRequest.from_payload(payload)
+        current = self.research(req)
+        ref = {k: current.get(k) for k in
+               ("original_image_url", "image_verified", "image_status")}
+        if not current.get("found"):
+            return {**current, "image_check": "no catalog record to check"}
+        if not ref["original_image_url"]:
+            fresh = self.research(req, _bypass_cache=True)
+            return {**fresh, "image_check": "image was missing; re-researched"}
+        ok, note = check_image_link(ref["original_image_url"], opener=opener)
+        if ok:
+            return {**current, "image_check": f"link ok ({note})",
+                    "image_last_checked": time.time()}
+        fresh = self.research(req, _bypass_cache=True)
+        new_url = fresh.get("original_image_url", "")
+        if fresh.get("found") and new_url and new_url != ref["original_image_url"]:
+            return {**fresh, "image_check": f"old link broken ({note}); "
+                                            "recovered a new verified image reference"}
+        # no replacement: mark broken in cache so it is not reused as verified
+        c = _db(self.db_path)
+        try:
+            row = c.execute("SELECT candidate FROM research_cache WHERE cache_key=?",
+                            (req.cache_key(),)).fetchone()
+            if row:
+                cand = json.loads(row["candidate"])
+                cand["image_ref"] = {**empty_image_ref(
+                    status="broken",
+                    note=f"Saved image link broken ({note}); recovery found no "
+                         "permitted replacement yet. Flagged for manual review."),
+                    "image_last_checked": time.time()}
+                c.execute("UPDATE research_cache SET candidate=? WHERE cache_key=?",
+                          (json.dumps(cand), req.cache_key())); c.commit()
+                return {**self._result(req, cand, cached=True, sources_tried=[]),
+                        "manual_review": True,
+                        "image_check": f"link broken ({note}); no replacement found"}
+        finally:
+            c.close()
+        return {**current, "image_check": f"link broken ({note})"}
+
     @staticmethod
     def _result(req, cand, cached, sources_tried, conflicts=None, sources_agreeing=None):
         return {"found": True, "simulated": False, "cached": cached,
                 "game": cand.get("game") or req.game, "name": cand["name"],
                 "set": cand.get("set_name", ""), "set_code": cand.get("set_code", ""),
                 "number": cand.get("number", ""), "finish": cand.get("finish", ""),
-                "rarity": cand.get("rarity", ""), "image_url": cand.get("image_url", ""),
-                "image_rights": cand.get("image_rights", ""),
+                "rarity": cand.get("rarity", ""),
+                # image reference returned to CardFlow, separate from product page
+                **(cand.get("image_ref") or empty_image_ref()),
+                "image_url": (cand.get("image_ref") or {}).get("original_image_url", ""),
                 "source": cand["source"], "source_url": cand.get("source_url", ""),
+                "product_page_url": cand.get("source_url", ""),
                 "permissions": cand.get("permissions", ""),
                 "confidence": cand.get("confidence", 0),
                 "collected_at": cand.get("collected_at") or time.time(),

@@ -1,4 +1,4 @@
-# CardFlow Sync OS — V0.4.0 Alpha (Phase 4)
+# CardFlow Sync OS — V0.4.1 Alpha (Phase 4)
 
 **This is a research engine, not a scraper for any one website.** CardFlow
 sends a card research request (game, name, set, collector number, finish,
@@ -10,11 +10,18 @@ review — nothing invented, no CAPTCHA/auth/rate-limit bypass, ever.
 
 Sources today: **Scryfall (Magic catalog) is live** and **TCGCSV pricing
 is live** — Lightning Bolt M10 #146 shows its real TCGplayer market price
-from the authorized daily feed, saved locally and reused for 7 days.
+from the TCGCSV daily feed. Prices refresh every **48 hours by default**
+(configurable 24h/48h/72h/7d/manual), distributed over time with
+owned/listed cards first and bulk set files; if a refresh is unavailable
+the last known price is kept with its **age shown**, and a refreshed
+market price **never auto-changes a live listing price**. Every catalog
+record attempts a verified **original image URL reference** (separate
+from the product-page URL; exact card/set/number/language/artwork;
+broken-link check + recovery; reference-only unless rights permit
+display). TCGplayer permitted-data research: `TCGPLAYER-RESEARCH.md`.
 Price rules: exact printing + finish only; Near Mint only (the feed's
 market price has no condition split, so other conditions flag manual
-review — never substituted); older than 7 days refreshes, or shows
-**STALE** if refresh fails. eBay lowest Buy It Now + shipping flags
+review — never substituted). eBay lowest Buy It Now + shipping flags
 manual review (no approved eBay Browse API access configured; never
 scraped). Registered but **not enabled yet** (terms check first, see
 `SOURCE-REGISTRY.md`): TCGdex (Pokémon), YGOPRODeck (Yu-Gi-Oh), web
