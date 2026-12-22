@@ -19,10 +19,8 @@ class TcgcsvModule(SourceModule):
     daily feed via pricing.lookup_identity, price via pricing.lookup_price.
     Scryfall/TCGdex/YGOPRODeck/etc. are gap-fill only, enabled
     only after terms checks. Never scrape TCGplayer itself.
-    Lorcana/Digimon/Weiss Schwarz/Flesh and Blood/Star Wars Unlimited/
-    Dragon Ball are in scope (top ten) but have no TCGCSV category wired
-    until the category + terms are verified in SOURCE-REGISTRY.md; until
-    then identity/price for them flags manual review, nothing invented."""
+    All top-ten games are wired to their verified TCGCSV category
+    (2026-12-22) and use the identical identity+price pipeline."""
     name = "TCGCSV (authorized feed)"
     games = ("pokemon", "magic", "yu-gi-oh", "one piece", "lorcana",
              "digimon", "weiss schwarz", "flesh and blood",
@@ -114,13 +112,12 @@ class OnePieceModule(_Stub):
 
 
 class LorcanaModule(_Stub):
-    """Lorcana (top-ten scope, 2026-12-22): catalog AND pricing sources both
-    wait for terms checks. Nothing fetches until recorded in the registry."""
+    """Lorcana gap-fill only. TCGCSV primary identity+price is enabled."""
     name = "Lorcana catalog (source TBD)"
     games = ("lorcana",)
-    permitted_use = ("No Lorcana source enabled yet. Catalog source and "
-                     "pricing source/category terms must be checked and "
-                     "recorded in SOURCE-REGISTRY.md before enabling.")
+    permitted_use = ("No extra gap-fill source enabled yet. TCGCSV primary "
+                     "identity+price is enabled; any other source needs "
+                     "terms checked and recorded before enabling.")
     status = "terms-check-required"
     priority = 30
 
@@ -132,9 +129,9 @@ def _gap_stub(game_label, game_key, note=""):
     return type(game_label.replace(" ", "") + "Module", (_Stub,), {
         "name": f"{game_label} catalog gap-fill (source TBD)",
         "games": (game_key,),
-        "permitted_use": ("No gap-fill source enabled yet. TCGCSV feed is "
-                          "primary for identity+price once its category for "
-                          "this game is verified; any other source needs "
+        "permitted_use": ("No extra gap-fill source enabled yet. TCGCSV "
+                          "primary identity+price is enabled for this game; "
+                          "any other source needs "
                           "access/rate-limit/retention/image-rights terms "
                           "checked and recorded before enabling. " + note),
         "status": "terms-check-required",
@@ -148,5 +145,5 @@ FleshAndBloodModule = _gap_stub("Flesh and Blood", "flesh and blood")
 StarWarsUnlimitedModule = _gap_stub("Star Wars Unlimited", "star wars unlimited")
 DragonBallModule = _gap_stub(
     "Dragon Ball", "dragon ball",
-    "Verify which Dragon Ball game/category (e.g. Super Card Game vs "
-    "Fusion World) before wiring - do not guess.")
+    "TCGCSV primary defaults to Fusion World (category 80); Masters "
+    "(27) only when named explicitly.")

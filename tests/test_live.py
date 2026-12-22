@@ -1,4 +1,4 @@
-"""V0.5.0 live CardFlow tests: pairing prompt, friendly errors, live
+"""V0.5.1 live CardFlow tests: pairing prompt, friendly errors, live
 heartbeat/poll/result contract, TCGCSV-primary identity+price, top-ten
 games scope with terms-gated stubs. Mock server only - no live network
 except recorded TCGCSV fixture."""
@@ -143,9 +143,10 @@ assert ident["found"] and ident["name"] == "Lightning Bolt", ident
 assert ident["set"].startswith("Magic 2010") and ident["finish"] == "Normal"
 assert ident["source"] == "TCGCSV (authorized feed)" and ident["product_id"]
 # identity ignores condition (price does not); unknown game manual, no guess
+assert pricing.CATEGORIES["lorcana"] == 71
 assert pricing.lookup_identity({**BOLT, "condition": "Damaged"}, db,
                                opener=opener)["found"]
-assert not pricing.lookup_identity({**BOLT, "game": "Lorcana"}, db,
+assert not pricing.lookup_identity({**BOLT, "game": "Riftbound"}, db,
                                    opener=opener)["found"]
 
 # 7. Engine priority: TCGCSV primary wins, Scryfall gap-fill
@@ -172,9 +173,10 @@ for name in ("TCGdex", "YGOPRODeck", "One Piece catalog (source TBD)",
     assert by_name[name].status == "terms-check-required", name
 for g in games:
     assert g in sync_os.PAGE, g
-assert "top ten" in sync_os.PAGE and "PRIMARY" in sync_os.PAGE
-assert "gap-fill" in sync_os.PAGE and "Identical pipeline" in sync_os.PAGE
-assert "Yu-Gi-Oh number-first" in sync_os.PAGE
+assert "top ten" in sync_os.PAGE
+assert "All ten games use the same rules" in sync_os.PAGE
+assert "not wired" not in sync_os.PAGE
+assert "Yu-Gi-Oh searches by card number first" in sync_os.PAGE
 st = sync_os.stats()
 assert [g["game"] for g in st["games"]] == games
 assert len(st["pipeline"]) == 3 and "Yu-Gi-Oh number-first" in st["pipeline_note"]
@@ -184,7 +186,7 @@ prods = [{"name": "Dark Magician", "extendedData": [{"name": "Number", "value": 
 assert len(pricing._exact_products(prods, "Dark Magician", "CT13-EN003", "yu-gi-oh")) == 1
 assert len(pricing._exact_products(prods, "Dark Magician", "CT13-EN003", "magic")) == 1
 assert pricing._exact_products(prods, "Wrong Name", "CT13-EN003", "yu-gi-oh") == []
-assert sync_os.VERSION == "0.5.0 Alpha"
+assert sync_os.VERSION == "0.5.1 Alpha"
 
 # 9. Live config gitignored; test mode still available
 gi = open(os.path.join(BASE, ".gitignore")).read()

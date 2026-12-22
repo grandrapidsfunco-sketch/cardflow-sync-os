@@ -31,8 +31,8 @@ Terms/format checked 2026-12-22, see SOURCE-REGISTRY.md:
 """
 import json, re, sqlite3, threading, time, urllib.request, urllib.error
 
-VERSION = "0.5.0"
-USER_AGENT = "CardFlowSyncOS/0.5.0 (Grand Rapids Fun Co.; pricing lookup)"
+VERSION = "0.5.1"
+USER_AGENT = "CardFlowSyncOS/0.5.1 (Grand Rapids Fun Co.; pricing lookup)"
 BASE = "https://tcgcsv.com"
 MIN_GAP = 0.1          # docs: include time.sleep(100ms) in update loop
 FEED_CACHE_S = 24 * 3600
@@ -57,9 +57,33 @@ def age_label(collected_at, now=None):
 _lock = threading.Lock()
 _last_call = [0.0]
 
-CATEGORIES = {"magic": 1, "magicthegathering": 1, "mtg": 1, "pokemon": 3,
-              "yugioh": 2, "onepiece": 68, "onepiececardgame": 68}
-# Requested finish -> exact TCGCSV subTypeName(s). No substitute finishes.
+# Category IDs verified live from https://tcgcsv.com/tcgplayer/categories
+# on 2026-12-22. All top-ten games use this same primary feed/pipeline.
+# "Dragon Ball" defaults to the current Fusion World category (80);
+# Masters (27) is available only when named explicitly, never guessed.
+CATEGORIES = {
+    "magic": 1, "magicthegathering": 1, "mtg": 1,
+    "yugioh": 2, "pokemon": 3,
+    "weissschwarz": 20,
+    "dragonballsupermasters": 27, "dragonballmasters": 27,
+    "fleshandblood": 62, "fleshblood": 62, "fab": 62,
+    "digimon": 63, "digimoncardgame": 63,
+    "onepiece": 68, "onepiececardgame": 68,
+    "lorcana": 71, "disneylorcana": 71, "lorcanatcg": 71,
+    "starwarsunlimited": 79, "swu": 79,
+    "dragonball": 80, "dragonballsuperfusionworld": 80,
+    "dragonballfusionworld": 80, "fusionworld": 80,
+}
+TOP_TEN_CATEGORY_IDS = {
+    "Pokemon": 3, "Magic": 1, "Yu-Gi-Oh": 2, "One Piece": 68,
+    "Lorcana": 71, "Digimon": 63, "Weiss Schwarz": 20,
+    "Flesh and Blood": 62, "Star Wars Unlimited": 79,
+    "Dragon Ball": 80,
+}
+# Requested finish -> exact TCGCSV subTypeName(s), in preference order.
+# Generic scan words are translated to each game's own feed finish name
+# (e.g. Lorcana "Foil" = Cold Foil); a different printing/edition is
+# never silently substituted. Exact feed names are also accepted as-is.
 FINISH_SUBTYPES = {
     "": ["Normal"], "normal": ["Normal"], "nonfoil": ["Normal"],
     "non-foil": ["Normal"], "regular": ["Normal"], "unlimited": ["Unlimited"],
@@ -68,7 +92,55 @@ FINISH_SUBTYPES = {
     "reverse holofoil": ["Reverse Holofoil"],
     "reverse holo": ["Reverse Holofoil"],
     "etched": ["Etched Foil"], "etched foil": ["Etched Foil"],
+    "cold foil": ["Cold Foil"], "rainbow foil": ["Rainbow Foil"],
+    "unlimited edition normal": ["Unlimited Edition Normal"],
+    "1st edition normal": ["1st Edition Normal"],
+    "unlimited edition rainbow foil": ["Unlimited Edition Rainbow Foil"],
+    "1st edition rainbow foil": ["1st Edition Rainbow Foil"],
+    "unlimited edition cold foil": ["Unlimited Edition Cold Foil"],
+    "1st edition cold foil": ["1st Edition Cold Foil"],
 }
+GAME_FINISH_SUBTYPES = {
+    "lorcana": {"foil": ["Cold Foil"]},
+    "disneylorcana": {"foil": ["Cold Foil"]},
+    "lorcanatcg": {"foil": ["Cold Foil"]},
+    "dragonball": {"foil": ["Holofoil"]},
+    "dragonballsuperfusionworld": {"foil": ["Holofoil"]},
+    "dragonballfusionworld": {"foil": ["Holofoil"]},
+    "fusionworld": {"foil": ["Holofoil"]},
+    "fleshandblood": {
+        "normal": ["Normal", "Unlimited Edition Normal"],
+        "nonfoil": ["Normal", "Unlimited Edition Normal"],
+        "non-foil": ["Normal", "Unlimited Edition Normal"],
+        "regular": ["Normal", "Unlimited Edition Normal"],
+        "unlimited": ["Unlimited Edition Normal"],
+        "1st edition": ["1st Edition Normal"],
+        "first edition": ["1st Edition Normal"],
+        "foil": ["Rainbow Foil", "Unlimited Edition Rainbow Foil"],
+        "rainbow foil": ["Rainbow Foil", "Unlimited Edition Rainbow Foil"],
+        "cold foil": ["Cold Foil", "Unlimited Edition Cold Foil"],
+    },
+    "fleshblood": {}, "fab": {},
+}
+GAME_FINISH_SUBTYPES["fleshblood"] = GAME_FINISH_SUBTYPES["fleshandblood"]
+GAME_FINISH_SUBTYPES["fab"] = GAME_FINISH_SUBTYPES["fleshandblood"]
+
+
+def finish_subtypes(game, finish):
+    """Exact feed subType candidates for a scan finish word, or None."""
+    finish = str(finish or "").strip().lower()
+    game = _norm(game)
+    if finish in GAME_FINISH_SUBTYPES.get(game, {}):
+        return GAME_FINISH_SUBTYPES[game][finish]
+    if finish in FINISH_SUBTYPES:
+        return FINISH_SUBTYPES[finish]
+    # Accept an exact feed subTypeName typed/sent as-is (case-insensitive
+    # matching happens against the feed rows); still no substitution.
+    if finish:
+        return [str(finish).strip().title()]
+    return None
+
+
 NEAR_MINT = {"", "near mint", "nm", "mint", "near-mint"}
 
 
@@ -207,7 +279,7 @@ def lookup_price(payload, db_path, opener=None, now=None):
         return _manual(f"TCGCSV market price has no '{payload.get('condition')}' "
                        "condition split, and a Near Mint price is never "
                        "substituted. Manual review for this condition.")
-    subtypes = FINISH_SUBTYPES.get(finish_in)
+    subtypes = finish_subtypes(game, finish_in)
     if subtypes is None:
         return _manual(f"Unknown finish '{payload.get('finish')}'. "
                        "No substitute finish used; manual review.")
@@ -251,6 +323,31 @@ def lookup_price(payload, db_path, opener=None, now=None):
         c.close()
 
 
+def _clean_card_name(name):
+    """Feed names often repeat the number: 'Charizard ex - 125/197',
+    'Monkey.D.Luffy (003)'. Strip only that redundant numeric suffix,
+    identically for every game. Variant words (Parallel, SP, Marvel)
+    are kept - they are different printings."""
+    n = str(name or "").strip()
+    n = re.sub(r"\s+-\s+[^\-]*\d[^\-]*$", "", n).strip()
+    n = re.sub(r"\s*\([^)]*\d[^)]*\)\s*$", "", n).strip()
+    return n
+
+
+def _number_match(feed_number, requested):
+    """Exact collector number, identically for every game. Feed numbers
+    sometimes append the rarity ('BT1-001 R', 'SPY/S106-E079 RR'); that
+    trailing rarity token is not part of the number. Nothing else is
+    forgiven - a different number never matches."""
+    feed, req = _num_norm(feed_number), _num_norm(requested)
+    if feed == req:
+        return True
+    parts = feed.split("/")
+    if len(parts) > 1 and parts[-1].isalpha() and len(parts[-1]) <= 3:
+        return "/".join(parts[:-1]) == req
+    return False
+
+
 def _exact_products(products, name, number, game):
     """Exact product match, identical verification for every game
     (name + collector number). Only search ORDER differs: Yu-Gi-Oh is
@@ -259,16 +356,25 @@ def _exact_products(products, name, number, game):
     def ext_of(prod):
         return {e.get("name"): e.get("value")
                 for e in prod.get("extendedData") or []}
+    pairs = [(prod, ext_of(prod)) for prod in products]
+    # A raw exact feed name+number always wins (e.g. One Piece
+    # 'Monkey.D.Luffy (003)' vs its Parallel printing).
+    raw = [(prod, ext) for prod, ext in pairs
+           if _norm(prod.get("name")) == _norm(name)
+           and _num_norm(ext.get("Number")) == _num_norm(number)]
+    if raw:
+        return raw
     if _norm(game) == "yugioh":
-        pool = [(prod, ext_of(prod)) for prod in products
-                if _num_norm(ext_of(prod).get("Number")) == _num_norm(number)]
+        pool = [(prod, ext) for prod, ext in pairs
+                if _number_match(ext.get("Number"), number)]
         return [(prod, ext) for prod, ext in pool
-                if _norm(prod.get("name")) == _norm(name)]
-    pool = [(prod, ext_of(prod)) for prod in products
-            if _norm(prod.get("name")) == _norm(name)]
+                if _norm(_clean_card_name(prod.get("name")))
+                == _norm(_clean_card_name(name))]
+    pool = [(prod, ext) for prod, ext in pairs
+            if _norm(_clean_card_name(prod.get("name")))
+            == _norm(_clean_card_name(name))]
     return [(prod, ext) for prod, ext in pool
-            if _num_norm(ext.get("Number")) == _num_norm(number)]
-
+            if _number_match(ext.get("Number"), number)]
 
 def lookup_identity(payload, db_path, opener=None, now=None):
     """Primary catalog identity from the TCGCSV feed: exact game category ->
@@ -291,7 +397,7 @@ def lookup_identity(payload, db_path, opener=None, now=None):
     if not (name and number and (set_code or set_name)):
         return _manual("Identity needs exact name, set, and collector number. "
                        "Nothing guessed; manual review.")
-    subtypes = FINISH_SUBTYPES.get(finish_in) if finish_in else None
+    subtypes = finish_subtypes(game, finish_in) if finish_in else None
     if finish_in and subtypes is None:
         return _manual(f"Unknown finish '{payload.get('finish')}'. "
                        "No substitute finish used; manual review.")
@@ -335,7 +441,9 @@ def lookup_identity(payload, db_path, opener=None, now=None):
                 f"{BASE}/tcgplayer/{cat}/{group['groupId']}/prices", opener, now)
             avail = [r.get("subTypeName") for r in prices
                      if r.get("productId") == product["productId"]]
-            hit = [st for st in subtypes if st in avail]
+            avail_by_norm = {_norm(st): st for st in avail if st}
+            hit = [avail_by_norm[_norm(st)] for st in subtypes
+                   if _norm(st) in avail_by_norm]
             if avail and not hit:
                 return _manual(f"'{name}' #{number} has no '{subtypes[0]}' "
                                f"finish in TCGCSV (available: "
@@ -404,8 +512,10 @@ def _fetch_price(c, payload, game, name, set_code, set_name, number,
     prices, feed_updated = _feed_json(
         c, f"prices:{cat}:{group['groupId']}",
         f"{BASE}/tcgplayer/{cat}/{group['groupId']}/prices", opener, now)
+    wanted = {_norm(st): i for i, st in enumerate(subtypes)}
     rows = [r for r in prices if r.get("productId") == product["productId"]
-            and r.get("subTypeName") in subtypes]
+            and _norm(r.get("subTypeName")) in wanted]
+    rows.sort(key=lambda r: wanted[_norm(r.get("subTypeName"))])
     if not rows:
         avail = sorted({r.get("subTypeName") for r in prices
                         if r.get("productId") == product["productId"]})

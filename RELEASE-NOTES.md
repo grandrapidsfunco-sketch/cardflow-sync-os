@@ -1,3 +1,34 @@
+# V0.5.1 Alpha — All top-ten games on the same TCG rules (2026-12-22)
+
+- **All ten enabled:** TCGCSV primary identity + price wired for Pokemon
+  (3), Magic (1), Yu-Gi-Oh (2), One Piece (68), Lorcana (71), Digimon
+  (63), Weiss Schwarz (20), Flesh and Blood (62), Star Wars Unlimited
+  (79), Dragon Ball (80, Fusion World; Masters 27 only when named
+  explicitly). Category IDs verified live from the feed's categories
+  endpoint 2026-12-22. No game says "not wired yet" anymore.
+- **Same rules every game:** identical exact name/set/number/finish
+  pipeline, Near Mint price basis, 48h refresh, manual review instead
+  of guessing. Only exception remains Yu-Gi-Oh number-first search order.
+- **Finish words translate per game:** Lorcana Foil = Cold Foil, Dragon
+  Ball Foil = Holofoil, Flesh and Blood Normal/Foil map to its edition
+  subTypes (Unlimited default, exact edition names accepted). No
+  substitute printing/edition is silently used.
+- **Feed name/number cleanup, all games:** redundant numeric name
+  suffixes ("Charizard ex - 125/197", "Monkey.D.Luffy (003)") and
+  trailing rarity tokens in numbers ("BT1-001 R") normalize the same
+  way for every game; variant words (Parallel/SP/Marvel) stay distinct.
+- **Dashboard plain:** every game row reads the same — "Same for every
+  game: TCG feed card info - on" / "TCG feed price - on".
+- Extra gap-fill sources remain disabled stubs pending their own terms
+  checks; primary rules are unaffected.
+- Live sample verified one real card per game (identity + price):
+  Charizard ex OBF, Lightning Bolt M10, Dark Magician CT13 Limited,
+  Monkey.D.Luffy OP01, Hades Lorcana Cold Foil, Yokomon Digimon,
+  Fiona Frost Weiss Schwarz, Alpha Rampage Flesh and Blood, Energy
+  Conversion Lab Star Wars Unlimited, Whis Dragon Ball Fusion World.
+- Update: close black windows, download ZIP from GitHub, replace files,
+  double-click START-CARDFLOW-SYNC-OS.bat. Pairing is remembered.
+
 # V0.5.0 Alpha — Live CardFlow connection + TCGCSV primary + top-ten games (2026-12-22)
 
 - **Live by default:** double-click `START-CARDFLOW-SYNC-OS.bat`; first run

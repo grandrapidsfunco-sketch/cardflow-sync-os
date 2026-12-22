@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-click start for CardFlow Sync OS V0.5.0 - LIVE CardFlow by default.
+"""One-click start for CardFlow Sync OS V0.5.1 - LIVE CardFlow by default.
 
 Double-click START-CARDFLOW-SYNC-OS.bat (Windows) or run: python start_all.py
 
@@ -321,7 +321,7 @@ def main():
             ensure_registered(key, args.name)
             ensure_sync_os(CONFIG_PATH, mode="test")
         else:
-            print("CardFlow Sync OS V0.5.0 - live CardFlow")
+            print("CardFlow Sync OS V0.5.1 - live CardFlow")
             print("TCG (TCGCSV feed) is primary for identity + price; "
                   "other sources are gap-fill only.")
             print()

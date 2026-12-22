@@ -1,4 +1,4 @@
-# CardFlow Sync OS — V0.5.0 Alpha (live CardFlow)
+# CardFlow Sync OS — V0.5.1 Alpha (live CardFlow)
 
 **Live connection:** Sync OS pairs once with live CardFlow
 (`https://cardflow-beta-production.up.railway.app/api/sync-os/*`, server
@@ -18,9 +18,11 @@ stubs fetch nothing), 3) manual review — nothing invented, no substitute
 printing/finish/condition, no simulated data ever sent live.
 **Only exception: Yu-Gi-Oh search priority is exact printed number first,
 then title** (number identifies the reprint).
-TCGCSV category is wired today for Pokemon/Magic/Yu-Gi-Oh/One Piece; the
-other six games' TCGCSV category + terms are verified next (Dragon Ball:
-confirm which game/category first) — until then they flag manual review.
+TCGCSV is wired and enabled for **all ten games** (category IDs verified
+live from the feed 2026-12-22: Pokemon 3, Magic 1, Yu-Gi-Oh 2, One Piece
+68, Lorcana 71, Digimon 63, Weiss Schwarz 20, Flesh and Blood 62, Star
+Wars Unlimited 79, Dragon Ball 80 = Fusion World; Dragon Ball Masters 27
+only when named explicitly). Same catalog + pricing rules for every game.
 
 Prices refresh every **48 hours by default** (24h/48h/72h/7d/manual),
 owned/listed first, bulk set files; unavailable refresh keeps the last
@@ -73,6 +75,7 @@ python tests\test_research.py
 python tests\test_phase4.py
 python tests\test_images_pricing_refresh.py
 python tests\test_live.py
+python tests\test_top_ten.py
 ```
 
 ## Rollback
@@ -86,8 +89,6 @@ V0.12.386 contract; live pairing itself needs Dustin's code + server tables
 ready), TCGCSV primary identity+price (exact printing/finish, Near Mint
 basis, 48h refresh, stale flagged), Scryfall Magic gap-fill, image URL
 references, plain dashboard with top-ten games/settings.
-**Not yet:** TCGCSV category wiring for Lorcana/Digimon/Weiss Schwarz/
-Flesh and Blood/Star Wars Unlimited/Dragon Ball (terms/category check
-each), gap-fill sources beyond Scryfall (TCGdex/YGOPRODeck/etc. are
+**Not yet:** gap-fill sources beyond Scryfall (TCGdex/YGOPRODeck/etc. are
 disabled stubs pending terms checks), eBay Browse API access, AI
 verification, 24–48h run.

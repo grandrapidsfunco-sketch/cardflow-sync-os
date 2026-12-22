@@ -7,7 +7,7 @@ engine, not a scraper targeting TCGplayer or any single site: no bypassing
 CAPTCHA, authentication, access restrictions, or rate limits — a blocked or
 unpermitted source means manual review, not a workaround.
 
-## Module registry (V0.5.0) — TCGCSV primary, others gap-fill
+## Module registry (V0.5.1) — TCGCSV primary, others gap-fill
 
 **Dustin 2026-12-22: use TCG (TCGCSV feed) for everything — identity +
 price primary, same as current CardFlow. Scryfall and every other source
@@ -16,16 +16,18 @@ check is recorded here. Stubs fetch nothing.
 
 **Games scope — top ten:** Pokemon, Magic, Yu-Gi-Oh, One Piece, Lorcana,
 Digimon, Weiss Schwarz, Flesh and Blood, Star Wars Unlimited, Dragon Ball.
-TCGCSV is primary for all ten; its category is wired+verified today for
-Pokemon/Magic/Yu-Gi-Oh/One Piece. For Lorcana, Digimon, Weiss Schwarz,
-Flesh and Blood, Star Wars Unlimited, and Dragon Ball the TCGCSV
-category + terms must be verified and recorded here before wiring (Dragon
-Ball: also verify which game/category — Super Card Game vs Fusion World —
-never guess). Until then those games flag manual review; nothing invented.
+TCGCSV is primary and **enabled for all ten**. Category IDs verified live
+from `https://tcgcsv.com/tcgplayer/categories` on 2026-12-22: Magic 1,
+YuGiOh 2, Pokemon 3, Weiss Schwarz 20, Flesh & Blood TCG 62, Digimon Card
+Game 63, One Piece Card Game 68, Lorcana TCG 71, Star Wars Unlimited 79,
+Dragon Ball Super Fusion World 80. "Dragon Ball" defaults to Fusion World
+(80, the current game); Dragon Ball Super: Masters (27) is used only when
+named explicitly — never guessed. Same TCGCSV terms below apply to every
+category; no per-game terms difference.
 
 | Module | Games | Role | Status |
 |---|---|---|---|
-| TCGCSV (authorized feed) | top ten (category wired: Pokemon/Magic/Yu-Gi-Oh/One Piece) | **PRIMARY identity + price** | **enabled** (terms below); other six games terms/category check next |
+| TCGCSV (authorized feed) | top ten (all categories verified + wired) | **PRIMARY identity + price** | **enabled for all ten** (terms below) |
 | Scryfall API | Magic | gap-fill | **enabled** (terms below) |
 | TCGdex | Pokemon | gap-fill | terms-check-required (stub, disabled) |
 | YGOPRODeck | Yu-Gi-Oh | gap-fill | terms-check-required (stub, disabled) |
@@ -108,7 +110,9 @@ Scryfall (20, Magic gap-fill) → terms-gated stubs (30) → web search (90).
 ## TCGCSV — PRIMARY identity + price feed (Phase 4, added 2026-12-22; primary for both 2026-12-22)
 
 - **What we take:** market/low/mid price (USD) for the exact printing:
-  category (Magic 1, YuGiOh 2, Pokemon 3, One Piece 68) → group/set
+  category (Magic 1, YuGiOh 2, Pokemon 3, Weiss Schwarz 20, Flesh and
+  Blood 62, Digimon 63, One Piece 68, Lorcana 71, Star Wars Unlimited 79,
+  Dragon Ball Fusion World 80; Masters 27 explicit only) → group/set
   (abbreviation or exact set name) → product matched by exact name +
   collector number in `extendedData` → price row matched by `productId` +
   `subTypeName` (finish: Normal/Foil/Holofoil/Reverse Holofoil/…). Product
@@ -136,7 +140,7 @@ Scryfall (20, Magic gap-fill) → terms-gated stubs (30) → web search (90).
     100ms sleep between requests or IP throttled 10 minutes; more than
     10,000 requests/24h may be banned; price archives have extra
     restrictions (we don't use archives). We send
-    `CardFlowSyncOS/0.5.0 (Grand Rapids Fun Co.; pricing lookup)`,
+    `CardFlowSyncOS/0.5.1 (Grand Rapids Fun Co.; pricing lookup)`,
     enforce 100ms gap, cache feed files locally 24h, stop on 403/429.
   - FAQ: https://tcgcsv.com/faq — "How do I get permission to use
     TCGCSV? You don't. Permission is implicit." No attribution rules
@@ -174,11 +178,11 @@ Scryfall (20, Magic gap-fill) → terms-gated stubs (30) → web search (90).
 - Until Dustin approves/configures Browse API access, every result flags
   eBay price as **manual review**. We never scrape eBay.
 
-## Not wired yet (top-ten expansion, 2026-12-22)
-Lorcana, Digimon, Weiss Schwarz, Flesh and Blood, Star Wars Unlimited,
-and Dragon Ball: TCGCSV is primary for identity+price in scope, but the
-TCGCSV category for each (and Dragon Ball's exact game/category) must be
-verified and recorded here before wiring; gap-fill sources for all ten
-games likewise stay disabled stubs until their terms checks are recorded.
-Until then those jobs flag manual review — nothing invented, no simulated
-data sent to live CardFlow.
+## Gap-fill sources not wired yet (2026-12-22)
+TCGCSV primary identity+price is enabled for all top-ten games. Extra
+gap-fill sources (TCGdex, YGOPRODeck, One Piece/Lorcana/Digimon/Weiss
+Schwarz/Flesh and Blood/Star Wars Unlimited/Dragon Ball catalog sources,
+web search) stay disabled stubs until their own terms checks are recorded
+here. That does not change the primary rules: identical pipeline for
+every game, manual review when the exact printing cannot be verified,
+nothing invented, no simulated data sent to live CardFlow.

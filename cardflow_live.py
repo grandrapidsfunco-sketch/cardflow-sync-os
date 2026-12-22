@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live CardFlow connection for Sync OS (V0.5.0).
+"""Live CardFlow connection for Sync OS (V0.5.1).
 
 Server contract (cardflow-beta V0.12.386):
   POST {LIVE_URL}/api/sync-os/pair      {code, name} -> {device_id, token, owner}
@@ -14,48 +14,23 @@ module's live endpoints.
 """
 import json, os, urllib.error, urllib.request
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 LIVE_URL = os.environ.get(
     "SYNC_OS_LIVE_URL",
     "https://cardflow-beta-production.up.railway.app").rstrip("/")
 USER_AGENT = f"CardFlowSyncOS/{VERSION} (Grand Rapids Fun Co.; live client)"
 
-# Top-ten games scope (Dustin, 2026-12-22). A source module is enabled only
-# after its terms check is recorded in SOURCE-REGISTRY.md. Enabled today:
-# TCGCSV feed (identity+price, primary) and Scryfall (Magic gap-fill/
-# gap-fill). Everything else below is a
-# disabled stub until its terms check is done -- stubs fetch nothing.
+# Top-ten games scope (Dustin, 2026-12-22). TCGCSV primary identity+price
+# is enabled for ALL ten (category IDs verified live 2026-12-22, see
+# SOURCE-REGISTRY.md). Extra gap-fill sources stay disabled stubs until
+# their own terms checks; they do not change the primary rules.
 GAMES = [
-    {"game": "Pokemon",
-     "catalog": "TCGCSV feed - PRIMARY identity+price; TCGdex gap-fill terms check next (stub, disabled)",
-     "pricing": "TCGCSV feed - PRIMARY, enabled"},
-    {"game": "Magic",
-     "catalog": "TCGCSV feed - PRIMARY identity+price; Scryfall gap-fill, enabled",
-     "pricing": "TCGCSV feed - PRIMARY, enabled"},
-    {"game": "Yu-Gi-Oh",
-     "catalog": "TCGCSV feed - PRIMARY identity+price; YGOPRODeck gap-fill terms check next (stub, disabled)",
-     "pricing": "TCGCSV feed - PRIMARY, enabled"},
-    {"game": "One Piece",
-     "catalog": "TCGCSV feed - PRIMARY identity+price; catalog gap-fill source terms check next (stub, disabled)",
-     "pricing": "TCGCSV feed - PRIMARY, enabled"},
-    {"game": "Lorcana",
-     "catalog": "TCGCSV feed - PRIMARY identity+price once category verified - terms/category check next (stub, disabled); gap-fill source terms check next (stub, disabled)",
-     "pricing": "TCGCSV PRIMARY once category verified - not wired yet"},
-    {"game": "Digimon",
-     "catalog": "TCGCSV feed - PRIMARY identity+price once category verified - terms/category check next (stub, disabled); gap-fill source terms check next (stub, disabled)",
-     "pricing": "TCGCSV PRIMARY once category verified - not wired yet"},
-    {"game": "Weiss Schwarz",
-     "catalog": "TCGCSV feed - PRIMARY identity+price once category verified - terms/category check next (stub, disabled); gap-fill source terms check next (stub, disabled)",
-     "pricing": "TCGCSV PRIMARY once category verified - not wired yet"},
-    {"game": "Flesh and Blood",
-     "catalog": "TCGCSV feed - PRIMARY identity+price once category verified - terms/category check next (stub, disabled); gap-fill source terms check next (stub, disabled)",
-     "pricing": "TCGCSV PRIMARY once category verified - not wired yet"},
-    {"game": "Star Wars Unlimited",
-     "catalog": "TCGCSV feed - PRIMARY identity+price once category verified - terms/category check next (stub, disabled); gap-fill source terms check next (stub, disabled)",
-     "pricing": "TCGCSV PRIMARY once category verified - not wired yet"},
-    {"game": "Dragon Ball",
-     "catalog": "TCGCSV feed - PRIMARY identity+price once category verified - terms/category check next (stub, disabled); gap-fill source terms check next (stub, disabled)",
-     "pricing": "TCGCSV PRIMARY once category verified - not wired yet"},
+    {"game": game,
+     "catalog": "Same for every game: TCG feed card info - on",
+     "pricing": "Same for every game: TCG feed price - on"}
+    for game in ("Pokemon", "Magic", "Yu-Gi-Oh", "One Piece", "Lorcana",
+                 "Digimon", "Weiss Schwarz", "Flesh and Blood",
+                 "Star Wars Unlimited", "Dragon Ball")
 ]
 
 # Identical process for every top-ten game (scan fields, data, pricing

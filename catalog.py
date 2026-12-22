@@ -11,8 +11,8 @@ Terms/rate limits checked 2026-12-22, see SOURCE-REGISTRY.md.
 """
 import json, os, re, sqlite3, threading, time, urllib.request, urllib.error
 
-VERSION = "0.5.0"
-USER_AGENT = "CardFlowSyncOS/0.5.0 (Grand Rapids Fun Co.; catalog lookup)"
+VERSION = "0.5.1"
+USER_AGENT = "CardFlowSyncOS/0.5.1 (Grand Rapids Fun Co.; catalog lookup)"
 API = "https://api.scryfall.com"
 MIN_GAP = 0.1  # 100ms, /cards/{set}/{number} is 10/sec class
 _lock = threading.Lock()
