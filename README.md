@@ -1,40 +1,37 @@
-# CardFlow Sync OS — V0.2.0 Alpha (Phase 2)
+# CardFlow Sync OS — V0.2.1 Alpha (Phase 2)
 
 Phase 2 test connection. Sync OS on your computer talks to an **isolated test
-queue server** (`test_server.py`, simulated cloud) using its own revocable
-device token. **Not connected to live CardFlow.** No production database
-writes, no scraping, no marketplace changes.
+queue server** (simulated cloud) using its own revocable device token.
+**Not connected to live CardFlow.** No production database writes, no
+scraping, no marketplace changes.
 
-## Update from V0.1.0 (Windows)
-1. Download the new ZIP (GitHub green **Code** → **Download ZIP**, or the
-   `CardFlow-Sync-OS-V0.2.0-Alpha.zip` file) and unzip it.
-2. Optional: copy your old `sync_os.db` into the new folder to keep Phase 1
-   jobs (it upgrades itself).
-3. Python is already installed from Phase 1. Nothing else to install.
+## Start it (Windows) — one double-click, no keys to type
+1. Download the ZIP (GitHub green **Code** → **Download ZIP**) and unzip it.
+   If Windows asks, choose **Replace the files in the destination**.
+2. **Close any old black windows** from earlier tries.
+3. Double-click **`START-CARDFLOW-SYNC-OS.bat`**. That's the only file.
 
-## Try the test connection (two windows)
-**Window 1 — test server** (simulated cloud; later this role is CardFlow's server):
-double-click `start-test-server.bat`, type an admin key you make up
-(long/random, remember it), keep the window open.
+It does everything itself: makes a private local test key file
+(`local_test_key.txt`, never share it, never put it on GitHub), starts the
+test server in the background, registers this computer, starts Sync OS, and
+opens the dashboard at http://localhost:8765. No admin key to invent,
+remember, or type — that step is gone.
 
-**Window 2 — double-click `setup-and-start.bat`.** That's it, no typing
-commands. First time only, it registers this computer (type the same admin
-key, typing is hidden — normal) and saves this device's own token in
-`sync_os_config.json`. **Keep that file private — never share it or put it
-on GitHub.** The admin key is not saved on the device. Every time after
-that, the same button just starts Sync OS. Keep the window open.
+Running it again is safe: it reuses what's already running and registered.
+If an old test server window is still open from the earlier setup, it says
+so in plain words — close the old black windows and double-click again.
 
-Open http://localhost:8765 — plain dashboard: jobs waiting / done / failed,
-connection status, last sync, recent jobs, activity. No raw code block.
+Send a test job: double-click **`submit-test-job.bat`** (no key to type).
+Within a few seconds Sync OS picks it up, processes it (simulated catalog),
+and sends the result back. Phase 1 still works too: **Add simulated jobs**
+on the dashboard.
 
-Send a test job: double-click **`submit-test-job.bat`** (asks for the admin
-key). Within a few seconds Sync OS picks the job up, processes it
-(simulated catalog), and sends the result back.
-
-Phase 1 still works too: **Add simulated jobs** on the dashboard.
+Python must be installed once (python.org, check **"Add python.exe to
+PATH"**). Nothing else to install.
 
 ## Security shape (same as planned production)
-- Admin/service key: registers/revokes devices, submits jobs. Never on device.
+- The local test key only guards the isolated test server on this computer.
+  Production will not use a key file like this.
 - Device token: random, shown once, only its SHA-256 hash stored server-side,
   revocable per device, limited to heartbeat / poll / result.
 - A device can only post results for jobs it claimed.
@@ -51,16 +48,19 @@ Phase 1 still works too: **Add simulated jobs** on the dashboard.
 ```
 python tests\test_phase1.py
 python tests\test_phase2.py
+python tests\test_start_all.py
 ```
-Phase 2: auth rejected (no/bad/revoked token), device token cannot
-submit/register, dedupe, poll→process→result roundtrip, other-device result
-refused, revoke takes effect immediately.
+One-click start: key file generated/reused, full start with zero input,
+second run reuses everything, test job roundtrip, rejected token
+re-registers automatically, stale old server reported in plain words.
 
 ## Rollback
-Close both windows, delete the folder. Production CardFlow was never touched.
+Close the minimized background windows, delete the folder. Production
+CardFlow was never touched.
 
 ## Honest status
-Pass (simulated): device registration/token/revoke, authenticated
-submit/poll/result/heartbeat, dedupe, plain dashboard, Phase 1 queue intact.
+Pass (simulated): one-click start, device registration/token/revoke,
+authenticated submit/poll/result/heartbeat, dedupe, plain dashboard,
+Phase 1 queue intact.
 Not done: production CardFlow integration (needs Dustin to approve a deploy
 + the SQL), real catalog/pricing sources (Phase 3/4), AI, 24–48h run.

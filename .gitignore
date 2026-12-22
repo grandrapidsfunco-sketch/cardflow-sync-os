@@ -1,3 +1,5 @@
 sync_os_config.json
+local_test_key.txt
 *.db
+*.log
 __pycache__/

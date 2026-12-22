@@ -1,3 +1,17 @@
+# Release Notes — V0.2.1 Alpha (Phase 2, one-click start)
+- **No more admin key to invent/remember/type.** Double-click
+  `START-CARDFLOW-SYNC-OS.bat`: it generates a private local test key file
+  (`local_test_key.txt`, gitignored), starts the isolated test server
+  minimized/background, registers this computer (re-registers automatically
+  if the saved token is rejected), starts Sync OS, opens the dashboard.
+  Safe to run again — reuses what's already running.
+- Stale old test server (different key) is detected and explained in plain
+  words instead of a bare HTTP 401.
+- `submit-test-job.bat` also needs no key typing anymore.
+- Production security unchanged: hashed revocable device tokens, limited
+  scopes; the local key file is test-only and never leaves the computer.
+- Tests: Phase 1 + Phase 2 + new one-click start suite all pass.
+
 # Release Notes — V0.2.0 Alpha (Phase 2)
 - Isolated test queue server (`test_server.py`, simulated cloud) with device
   registration, hashed revocable device tokens, limited scopes

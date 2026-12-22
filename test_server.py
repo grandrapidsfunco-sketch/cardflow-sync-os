@@ -21,7 +21,7 @@ import hashlib, hmac, json, os, secrets, sqlite3, ssl, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "0.2.0 Alpha"
+VERSION = "0.2.1 Alpha"
 DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_server.db")
 
 

@@ -17,7 +17,13 @@ def main():
     ap.add_argument("--server", default="http://localhost:8766")
     ap.add_argument("--name", default="Dustin-PC")
     args = ap.parse_args()
-    admin_key = os.environ.get("SYNC_OS_TEST_ADMIN_KEY") or getpass.getpass("Admin key (hidden): ")
+    admin_key = os.environ.get("SYNC_OS_TEST_ADMIN_KEY")
+    if not admin_key:
+        _kf = os.path.join(BASE, "local_test_key.txt")
+        if os.path.exists(_kf):
+            admin_key = open(_kf).read().strip()
+    if not admin_key:
+        admin_key = getpass.getpass("Admin key (hidden): ")
     req = urllib.request.Request(args.server.rstrip("/") + "/api/devices/register",
                                  method="POST",
                                  data=json.dumps({"name": args.name}).encode())

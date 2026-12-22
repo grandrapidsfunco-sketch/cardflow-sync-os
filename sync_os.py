@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.2.0 Alpha - Phase 2 test connection.
+"""CardFlow Sync OS V0.2.1 Alpha - Phase 2 test connection.
 
 Local dashboard + SQLite job queue (Phase 1) PLUS a device client that polls
 an ISOLATED test queue server (test_server.py, simulated cloud), processes
@@ -13,7 +13,7 @@ import json, os, sqlite3, threading, time, urllib.request, urllib.error, uuid, h
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-VERSION = "0.2.0 Alpha"
+VERSION = "0.2.1 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -231,7 +231,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.2.0 Alpha · Phase 2 · Isolated test connection — not live CardFlow</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.2.1 Alpha · Phase 2 · Isolated test connection — not live CardFlow</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
@@ -255,7 +255,7 @@ uptime.textContent=Math.floor(d.uptime_s/60);
 conn.innerHTML='<b>'+esc(d.connection)+'</b>'+(d.device_name?' · Device: '+esc(d.device_name):'')
  +(d.mode!=='running'?' · Processing '+esc(d.mode):'');
 sync.textContent=d.last_sync?('Last sync: '+new Date(d.last_sync*1000).toLocaleTimeString()
- +' · Jobs from test server done: '+d.remote_done):'No sync yet. Run register_device.py to connect to the test server.';
+ +' · Jobs from test server done: '+d.remote_done):'No sync yet. Double-click START-CARDFLOW-SYNC-OS.bat to connect.';
 jobs.innerHTML=d.jobs.map(j=>{let p={},r={};try{p=JSON.parse(j.payload)}catch(e){}try{r=JSON.parse(j.result||'{}')}catch(e){}
 return '<tr><td>'+esc(p.name||'?')+' '+esc(p.number||'')+'</td><td>'+esc(j.status)+'</td><td>'
 +(j.status==='done'?(r.found?('Found · $'+r.market_price):'Not found (no price invented)'):esc(j.error||''))+'</td></tr>'}).join('')
@@ -312,7 +312,7 @@ def main():
     cfg = load_config()
     print(f"CardFlow Sync OS {VERSION} dashboard: http://localhost:{PORT}")
     print("Test server: " + (cfg["server_url"] if cfg.get("server_url") and cfg.get("device_token")
-                             else "not set up yet (run register_device.py)"))
+                             else "not set up yet (double-click START-CARDFLOW-SYNC-OS.bat)"))
     print("Isolated test only. Not production CardFlow. Ctrl+C to stop.")
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
 
