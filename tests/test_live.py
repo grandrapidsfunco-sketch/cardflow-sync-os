@@ -113,7 +113,7 @@ finally:
     sync_os.lookup = real_lookup
 assert seen["allow_simulated"] is False
 assert STATE["heartbeats"] >= 2 and STATE["polls"] >= 2
-res = STATE["results"][-1]
+res = STATE["results"][-1]["results"][-1]  # V0.5.7 bulk
 assert res["job_id"] == "job-9" and res["result"]["found"]
 assert res["result"]["requested"] == ["identity", "price"]
 assert sync_os.CONN["status"] == "Connected to live CardFlow"
@@ -186,7 +186,7 @@ prods = [{"name": "Dark Magician", "extendedData": [{"name": "Number", "value": 
 assert len(pricing._exact_products(prods, "Dark Magician", "CT13-EN003", "yu-gi-oh")) == 1
 assert len(pricing._exact_products(prods, "Dark Magician", "CT13-EN003", "magic")) == 1
 assert pricing._exact_products(prods, "Wrong Name", "CT13-EN003", "yu-gi-oh") == []
-assert sync_os.VERSION == "0.5.6 Alpha"
+assert sync_os.VERSION == "0.5.7 Alpha"
 
 # 9. Live config gitignored; test mode still available
 gi = open(os.path.join(BASE, ".gitignore")).read()

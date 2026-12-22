@@ -155,7 +155,7 @@ def _num_norm(s):
 
 
 def _db(path):
-    c = sqlite3.connect(path); c.row_factory = sqlite3.Row
+    c = sqlite3.connect(path, timeout=10); c.row_factory = sqlite3.Row
     c.execute("""CREATE TABLE IF NOT EXISTS price_cache(
       cache_key TEXT PRIMARY KEY, game TEXT, name TEXT, set_code TEXT,
       set_name TEXT, number TEXT, finish TEXT, condition TEXT,

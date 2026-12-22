@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("SYNC_OS_DB", "/tmp/sync-os-stats-test.db")
 import sync_os
 
-assert sync_os.VERSION == "0.5.6 Alpha"
+assert sync_os.VERSION == "0.5.7 Alpha"
 sync_os.load_config = lambda: {"server_url": "https://cardflow-beta-production.up.railway.app",
                                "device_token": "test-token"}
 calls = []

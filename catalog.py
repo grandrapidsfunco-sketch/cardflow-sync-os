@@ -28,7 +28,7 @@ def _norm(s):
 
 
 def cache_db(path):
-    c = sqlite3.connect(path); c.row_factory = sqlite3.Row
+    c = sqlite3.connect(path, timeout=10); c.row_factory = sqlite3.Row
     c.execute("""CREATE TABLE IF NOT EXISTS catalog(
       internal_id TEXT PRIMARY KEY, game TEXT, name TEXT, set_code TEXT, set_name TEXT,
       collector_number TEXT, finish TEXT, finishes TEXT, rarity TEXT, released_at TEXT,

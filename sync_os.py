@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.6 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.7 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import cardflow_live
 
-VERSION = "0.5.6 Alpha"
+VERSION = "0.5.7 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -61,7 +61,8 @@ def load_config():
 
 
 def db():
-    c = sqlite3.connect(DB_PATH); c.row_factory = sqlite3.Row
+    c = sqlite3.connect(DB_PATH, timeout=10); c.row_factory = sqlite3.Row
+    c.execute('PRAGMA journal_mode=WAL'); c.execute('PRAGMA busy_timeout=10000')
     c.execute("""CREATE TABLE IF NOT EXISTS jobs(
       id TEXT PRIMARY KEY, dedupe TEXT UNIQUE, priority INTEGER, status TEXT,
       payload TEXT, result TEXT, attempts INTEGER DEFAULT 0, next_try REAL DEFAULT 0,
@@ -185,7 +186,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.6 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.7 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -203,31 +204,48 @@ def _finish_local(local_id, result):
     c.commit(); c.close()
 
 
+CLAIM = 25          # jobs claimed per cycle (V0.5.7, was 5)
+WORKERS = 8         # parallel lookups; external fetches still serialize
+                    # behind the 100ms-gap source locks in pricing/catalog
+
+def _lookup_job(job):
+    payload = job.get("payload") or {}
+    local = submit(payload, job.get("priority", 2), remote_id=str(job["id"]))
+    result = lookup(payload, allow_simulated=False)  # never demo data live
+    for k in ("game", "name", "set", "set_code", "number", "finish",
+              "condition", "requested"):
+        if payload.get(k) is not None:
+            result.setdefault(k, payload[k])
+    return local["id"], {"job_id": job["id"], "result": result}
+
 def _poll_live(cfg, server, token):
-    """Live contract: POST /api/sync-os/heartbeat, /poll -> {job|null},
-    /result {job_id, result}. Drains up to 5 jobs per cycle."""
+    """Claim up to 25 jobs, look them up 8 at a time, send all results
+    back in ONE bulk request. Feed data is cached locally; any external
+    fetch still goes through the 100ms-gap source locks."""
+    from concurrent.futures import ThreadPoolExecutor
     _request(server, "/api/sync-os/heartbeat", token, "POST", {})
-    handled, seen = 0, set()
-    got = _request(server, "/api/sync-os/poll", token, "POST", {"limit": 5})
+    got = _request(server, "/api/sync-os/poll", token, "POST", {"limit": CLAIM})
     queue = got.get("jobs") or ([got["job"]] if got.get("job") else [])
-    for job in queue:
-        if handled >= 5:
-            break
-        if job.get("id") in seen:  # server re-sent same job: stop, no loop
-            log("warn", f"Live CardFlow re-sent job {job.get('id')}; pausing drain")
-            break
-        seen.add(job.get("id"))
-        payload = job.get("payload") or {}
-        local = submit(payload, job.get("priority", 2), remote_id=str(job["id"]))
-        result = lookup(payload, allow_simulated=False)  # never demo data live
-        for k in ("game", "name", "set", "set_code", "number", "finish",
-                  "condition", "requested"):
-            if payload.get(k) is not None:
-                result.setdefault(k, payload[k])
-        _request(server, "/api/sync-os/result", token, "POST",
-                 {"job_id": job["id"], "result": result})
-        _finish_local(local["id"], result)
-        handled += 1
+    seen, jobs = set(), []
+    for job in queue[:CLAIM]:
+        if job.get("id") in seen: continue
+        seen.add(job.get("id")); jobs.append(job)
+    handled = 0
+    if jobs:
+        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            done = list(ex.map(_lookup_job, jobs))
+        try:
+            _request(server, "/api/sync-os/result", token, "POST",
+                     {"results": [r for _, r in done]})
+        except Exception:
+            for _, r in done:  # older server: one by one
+                _request(server, "/api/sync-os/result", token, "POST", r)
+        c = db()
+        for local_id, r in done:
+            c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
+                      (json.dumps(r["result"]), time.time(), local_id))
+        c.commit(); c.close()
+        handled = len(done)
     CONN.update(status="Connected to live CardFlow", mode="live",
                 last_sync=time.time(),
                 device_name=cfg.get("device_name") or None,
@@ -285,7 +303,7 @@ def client_loop():
             live = cfg.get("mode") == "live"
             where = "Live CardFlow" if live else "Test server"
             try:
-                poll_once(cfg); wait = float(os.environ.get("SYNC_OS_POLL_SECONDS", "5"))
+                handled = poll_once(cfg); wait = 0 if handled >= CLAIM else float(os.environ.get("SYNC_OS_POLL_SECONDS", "2"))
             except urllib.error.HTTPError as e:
                 if e.code == 503 and live:
                     CONN["status"] = ("CardFlow Sync OS tables are not set up "
@@ -381,7 +399,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.6 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.7 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
