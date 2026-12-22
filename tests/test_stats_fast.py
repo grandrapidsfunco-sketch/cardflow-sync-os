@@ -7,7 +7,7 @@ sync_os.CATALOG_FILE="/tmp/sync-os-catalog-cache-test.json"
 try: os.remove(sync_os.CATALOG_FILE)
 except Exception: pass
 
-assert sync_os.VERSION == "0.5.14 Alpha"
+assert sync_os.VERSION == "0.5.15 Alpha"
 sync_os.load_config = lambda: {"server_url": "https://cardflow-beta-production.up.railway.app",
                                "device_token": "test-token"}
 calls = []

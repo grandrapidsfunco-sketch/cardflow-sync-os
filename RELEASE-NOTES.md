@@ -1,3 +1,13 @@
+# V0.5.15 Alpha — One-click Update tab (2026-12-22)
+
+- Dashboard Update card: auto-checks GitHub on load, Check for update + Update now buttons.
+- Update downloads GitHub ZIP, backs up current version to backups/, replaces code only, keeps pairing config/token, database, cache, logs, then restarts itself.
+- Bad download or failed install rolls back from backup automatically. No more manual ZIP/extract after this version.
+
+# V0.5.14 Alpha — Human-check label fix (2026-12-22)
+
+- Set results no longer overwritten as human-check; Yu-Gi-Oh edition matching fixed.
+
 # V0.5.13 Alpha — Jobs tab: jobs + cards (2026-12-22)
 
 - Dashboard Jobs section: Jobs waiting, Jobs done, Cards waiting (inside those jobs), Total cards processed.

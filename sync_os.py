@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.14 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.15 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -18,8 +18,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 import cardflow_live
+import updater
 
-VERSION = "0.5.14 Alpha"
+VERSION = "0.5.15 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -557,10 +558,15 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.14 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.15 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
+<div class=card><h3>Update</h3>
+<p><small>Checks GitHub for a newer Sync OS. Updating downloads it, backs up this version first, keeps your pairing and card data, and restarts by itself. No more manual ZIP downloads.</small></p>
+<p>You're on <b>V0.5.15 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
+<button onclick="checkUpdate()">Check for update</button>
+<button class=alt id=upd_btn onclick="applyUpdate()" disabled>Update now</button></div>
 <div class=card><h3>Jobs</h3>
 <p><small>One job can be a whole set of cards. Jobs count the work packets; cards count every card inside them. Totals are saved on this computer and keep counting across restarts.</small></p>
 <div class=tiles>
@@ -605,6 +611,16 @@ catalog.innerHTML='<p>Jobs on CardFlow: <b>'+cat.jobs_pending+'</b> waiting · <
 +(cat.yesterday?'<small>Change is vs yesterday ('+esc(cat.yesterday.date)+').</small>':'<small>First snapshot saved today — yesterday-vs-today starts tomorrow.</small>')}
 else if(!catalog.querySelector('table'))catalog.textContent=(cat&&cat.message)?cat.message:'Catalog data not available yet (connect to live CardFlow first).';
 log.innerHTML=d.log.map(l=>'<div><small>'+new Date(l.ts*1000).toLocaleTimeString()+'</small> '+esc(l.msg)+'</div>').join('')}
+
+async function checkUpdate(){upd_status.textContent='Checking GitHub…';try{let d=await (await fetch('/api/update/check')).json();
+if(d.error){upd_status.textContent='Check failed: '+d.error;return}
+upd_status.textContent=d.update_available?('Update available: V'+d.latest+' Alpha'):'You are up to date (latest V'+d.latest+').';
+upd_btn.disabled=!d.update_available}catch(e){upd_status.textContent='Check failed - are you online?'}}
+async function applyUpdate(){if(!confirm('Download and install the update? Sync OS will restart by itself. Your pairing and data stay.'))return;
+upd_btn.disabled=true;upd_status.textContent='Downloading and installing… dashboard will restart, give it a few seconds then refresh.';
+try{let d=await (await fetch('/api/update/apply',{method:'POST'})).json();
+upd_status.textContent=d.error?('Update failed, nothing changed: '+d.error):('Updated to V'+d.version+' - restarting… refresh in a few seconds.')}catch(e){upd_status.textContent='Restarting… refresh in a few seconds.'}}
+checkUpdate();
 load();setInterval(load,2000)</script></body></html>"""
 # Dashboard game rows come from the one scope list (cardflow_live.GAMES).
 PAGE = PAGE.replace("__GAME_ROWS__", "\n".join(
@@ -623,6 +639,9 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = urlparse(self.path).path
         if p == "/api/stats": return self.send_json(stats())
+        if p == "/api/update/check":
+            try: return self.send_json(updater.check_latest())
+            except Exception as e: return self.send_json({"error": str(e)})
         if p == "/api/health":
             cfg = load_config()
             return self.send_json({"ok": True, "version": VERSION,
@@ -645,6 +664,16 @@ class H(BaseHTTPRequestHandler):
             c.commit(); c.close()
         elif p == "/api/jobs":
             return self.send_json(submit(data.get("payload", data), int(data.get("priority", 2))))
+        elif p == "/api/update/apply":
+            try:
+                result = updater.download_and_apply()
+            except Exception as e:
+                return self.send_json({"error": str(e)})
+            if not result.get("applied"):
+                return self.send_json({"error": "Already up to date."})
+            self.send_json(result)
+            threading.Thread(target=lambda: (time.sleep(1), updater.restart()), daemon=True).start()
+            return
         elif p == "/api/demo":
             out = [submit({"game": "Pokemon", "name": "Pikachu", "set_code": "SVI", "number": "049/198", "finish": "Normal", "condition": "Near Mint"}, 1),
                    submit({"game": "Magic", "name": "Lightning Bolt", "set_code": "M10", "number": "146", "finish": "nonfoil"}, 2),

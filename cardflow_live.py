@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live CardFlow connection for Sync OS (V0.5.14).
+"""Live CardFlow connection for Sync OS (V0.5.15).
 
 Server contract (cardflow-beta V0.12.386):
   POST {LIVE_URL}/api/sync-os/pair      {code, name} -> {device_id, token, owner}
