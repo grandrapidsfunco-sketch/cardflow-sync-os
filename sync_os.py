@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.7 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.8 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import cardflow_live
 
-VERSION = "0.5.7 Alpha"
+VERSION = "0.5.8 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -60,19 +60,31 @@ def load_config():
     return cfg
 
 
+_DB_INIT = set()
+import threading as _threading
+_DB_LOCK = _threading.Lock()
+
 def db():
-    c = sqlite3.connect(DB_PATH, timeout=10); c.row_factory = sqlite3.Row
-    c.execute('PRAGMA journal_mode=WAL'); c.execute('PRAGMA busy_timeout=10000')
-    c.execute("""CREATE TABLE IF NOT EXISTS jobs(
-      id TEXT PRIMARY KEY, dedupe TEXT UNIQUE, priority INTEGER, status TEXT,
-      payload TEXT, result TEXT, attempts INTEGER DEFAULT 0, next_try REAL DEFAULT 0,
-      created REAL, updated REAL, error TEXT, remote_id TEXT)""")
-    cols = [r[1] for r in c.execute("PRAGMA table_info(jobs)")]
-    if "remote_id" not in cols:  # Phase 1 database upgrade
-        c.execute("ALTER TABLE jobs ADD COLUMN remote_id TEXT")
-    c.execute("""CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, level TEXT, msg TEXT)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY, v TEXT)""")
-    c.commit(); return c
+    # busy_timeout FIRST, schema init once per path under a lock:
+    # 16 parallel lookups opening fresh connections must not collide
+    # on journal_mode/CREATE TABLE (database is locked).
+    c = sqlite3.connect(DB_PATH, timeout=30); c.row_factory = sqlite3.Row
+    c.execute('PRAGMA busy_timeout=30000')
+    if DB_PATH not in _DB_INIT:
+        with _DB_LOCK:
+            if DB_PATH not in _DB_INIT:
+                c.execute('PRAGMA journal_mode=WAL')
+                c.execute("""CREATE TABLE IF NOT EXISTS jobs(
+                  id TEXT PRIMARY KEY, dedupe TEXT UNIQUE, priority INTEGER, status TEXT,
+                  payload TEXT, result TEXT, attempts INTEGER DEFAULT 0, next_try REAL DEFAULT 0,
+                  created REAL, updated REAL, error TEXT, remote_id TEXT)""")
+                cols = [r[1] for r in c.execute("PRAGMA table_info(jobs)")]
+                if "remote_id" not in cols:  # Phase 1 database upgrade
+                    c.execute("ALTER TABLE jobs ADD COLUMN remote_id TEXT")
+                c.execute("""CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, level TEXT, msg TEXT)""")
+                c.execute("""CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY, v TEXT)""")
+                c.commit(); _DB_INIT.add(DB_PATH)
+    return c
 
 
 def log(level, msg):
@@ -186,7 +198,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.7 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.8 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -204,8 +216,8 @@ def _finish_local(local_id, result):
     c.commit(); c.close()
 
 
-CLAIM = 25          # jobs claimed per cycle (V0.5.7, was 5)
-WORKERS = 8         # parallel lookups; external fetches still serialize
+CLAIM = 100         # jobs claimed per cycle (V0.5.8, was 25)
+WORKERS = 16        # parallel lookups; external fetches still serialize
                     # behind the 100ms-gap source locks in pricing/catalog
 
 def _lookup_job(job):
@@ -219,7 +231,7 @@ def _lookup_job(job):
     return local["id"], {"job_id": job["id"], "result": result}
 
 def _poll_live(cfg, server, token):
-    """Claim up to 25 jobs, look them up 8 at a time, send all results
+    """Claim up to 100 jobs, look them up 16 at a time, send all results
     back in ONE bulk request. Feed data is cached locally; any external
     fetch still goes through the 100ms-gap source locks."""
     from concurrent.futures import ThreadPoolExecutor
@@ -399,7 +411,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.7 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.8 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>

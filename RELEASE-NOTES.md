@@ -1,4 +1,9 @@
-# V0.5.6 Alpha — Catalog totals never zero (2026-12-22)
+# V0.5.8 Alpha — 100 at a time (2026-12-22)
+- Claims 100 jobs per cycle, looks up 16 at a time, sends all results in one bulk request.
+- External source rate-limit locks unchanged (100ms gap); parallelism speeds local/cache work.
+- CardFlow V0.12.399 poll/result limits raised to 100.
+
+# V0.5.7 Alpha — Catalog totals never zero (2026-12-22)
 - A game that times out while counting keeps its last good totals (marked 'last count'); a game never counted shows 'Counting…'.
 - All games total only shows when every game is known — no more partial sums like 36,505.
 - CardFlow V0.12.396 retries each game once and never saves a snapshot with zeroed games.
