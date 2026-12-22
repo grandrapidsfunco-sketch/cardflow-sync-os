@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
-"""One-click local start for CardFlow Sync OS Phase 2 test connection.
+"""One-click start for CardFlow Sync OS V0.5.0 - LIVE CardFlow by default.
 
 Double-click START-CARDFLOW-SYNC-OS.bat (Windows) or run: python start_all.py
 
-What it does, with NO typing and NO keys to remember:
-1. Creates local_test_key.txt once (random, private, gitignored) and reuses it.
-   This key is ONLY for the isolated local test server on this computer.
-   It is not a production credential and never leaves this machine.
-2. Starts the isolated test server in the background if it is not running.
-3. Registers this computer as a device if needed (or re-registers if the
-   saved device token is rejected), saving sync_os_config.json.
-4. Starts Sync OS in the background if it is not running.
-5. Opens the dashboard in the browser.
+Live flow (default):
+1. If this computer is not paired yet, it asks ONCE, in plain words, for the
+   pairing code shown in CardFlow More/Admin settings. Type it, press Enter.
+   No admin keys, nothing else to invent or remember.
+2. It pairs against live CardFlow and saves the device token in
+   sync_os_live_config.json (gitignored, never share/commit it).
+3. Starts Sync OS polling live CardFlow in the background, opens dashboard.
+Later runs reuse the saved pairing - no typing at all. Wrong/expired code
+and "tables not set up yet" (503) get plain-words messages, not HTTP codes.
 
-Real/production security is unchanged: device tokens are random, only their
-SHA-256 hash is stored server-side, tokens are revocable and limited to
-heartbeat/poll/result. Production will not use a local key file.
+Isolated test mode (never touches live CardFlow):
+  python start_all.py --test        (or SYNC_OS_MODE=test)
+That is the old Phase 2 flow: local test key file + test server + register.
 """
 import argparse, json, os, secrets, subprocess, sys, time, urllib.error, urllib.request, webbrowser
+
+import cardflow_live
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 KEY_PATH = os.environ.get("SYNC_OS_LOCAL_TEST_KEY_FILE",
                           os.path.join(BASE, "local_test_key.txt"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG",
                              os.path.join(BASE, "sync_os_config.json"))
+LIVE_CONFIG_PATH = os.environ.get(
+    "SYNC_OS_LIVE_CONFIG", os.path.join(BASE, "sync_os_live_config.json"))
+LIVE_URL = os.environ.get("SYNC_OS_LIVE_URL", cardflow_live.LIVE_URL).rstrip("/")
 TEST_PORT = int(os.environ.get("SYNC_OS_TEST_PORT", "8766"))
 DASH_PORT = int(os.environ.get("SYNC_OS_PORT", "8765"))
 TEST_URL = f"http://127.0.0.1:{TEST_PORT}"
@@ -180,38 +185,150 @@ def ensure_registered(key, name="Dustin-PC"):
     return cfg
 
 
-def ensure_sync_os():
-    """Start Sync OS if needed. Returns process or None."""
-    if _healthy(DASH_URL):
-        print("Sync OS: already running.")
-        return None
+def _dashboard_mode():
+    code, obj = _call(DASH_URL, "/api/health", timeout=2)
+    if code == 200 and obj.get("ok"):
+        return obj.get("mode") or "unknown"
+    return None
+
+
+def ensure_sync_os(config_path=None, mode="test"):
+    """Start Sync OS if needed (polling per config_path/mode).
+    Returns process or None. Refuses to silently reuse a dashboard that is
+    running in the other mode (live vs test)."""
+    config_path = config_path or CONFIG_PATH
+    running = _dashboard_mode()
+    if running is not None:
+        if running in (mode, "unknown"):
+            print("Sync OS: already running.")
+            return None
+        raise StartError(
+            f"Sync OS is already running in {running} mode, and this start "
+            f"asked for {mode} mode.\nClose the old black/minimized Sync OS "
+            "windows, then double-click START-CARDFLOW-SYNC-OS.bat again.")
     print("Sync OS: starting in the background...")
     proc = _spawn("sync_os.py",
                   {"SYNC_OS_PORT": str(DASH_PORT),
-                   "SYNC_OS_CONFIG": CONFIG_PATH},
+                   "SYNC_OS_CONFIG": config_path,
+                   "SYNC_OS_MODE": mode},
                   "local_sync_os.log")
     _wait_healthy(DASH_URL, proc, "Sync OS")
     print("Sync OS: running.")
     return proc
 
 
+def ensure_live_paired(name="Dustin-PC", code=None, input_fn=input,
+                       server_url=None, config_path=None):
+    """Reuse the saved live pairing, or pair once with a typed code.
+    Returns live config dict. Raises StartError in plain words."""
+    server_url = (server_url or LIVE_URL).rstrip("/")
+    config_path = config_path or LIVE_CONFIG_PATH
+    cfg = cardflow_live.load_config_file(config_path)
+    if cardflow_live.is_live_config(cfg):
+        if cfg.get("server_url") != server_url:
+            cfg = {}  # paired against a different server: pair fresh
+        else:
+            status, obj = cardflow_live.heartbeat(cfg, server_url)
+            if status == 200:
+                print(f"Live CardFlow: already paired as "
+                      f"{cfg.get('device_name') or name}"
+                      + (f" (owner: {cfg['owner']})" if cfg.get("owner") else "")
+                      + ". No code needed.")
+                return cfg
+            if status == 503:
+                print("Live CardFlow: " +
+                      cardflow_live.friendly_error(503, obj))
+                print("Starting anyway - Sync OS will keep trying and the "
+                      "dashboard will say when it connects.")
+                return cfg
+            if status is None:
+                print("Live CardFlow: could not reach the server to check "
+                      "the saved pairing. Starting anyway - Sync OS will "
+                      "keep trying; check the dashboard connection line.")
+                return cfg
+            print("Live CardFlow: saved sign-in was rejected, so this "
+                  "computer needs a fresh pairing code.")
+            cfg = {}
+    # Pair once: code from flag/env (automation) or typed at the prompt.
+    attempts = 0
+    while True:
+        attempts += 1
+        if code is None:
+            print()
+            print("One-time pairing with live CardFlow")
+            print("1. Open CardFlow and go to More/Admin settings.")
+            print("2. Find the Sync OS pairing code there.")
+            print("3. Type it here exactly as shown, then press Enter.")
+            print("   (Leave it blank and press Enter to cancel. "
+                  "You only do this once.)")
+            try:
+                typed = input_fn("Pairing code: ")
+            except (EOFError, KeyboardInterrupt):
+                raise StartError("Pairing cancelled. Nothing was changed. "
+                                 "Double-click START again when you have "
+                                 "the code from CardFlow More/Admin settings.")
+            typed = (typed or "").strip()
+            if not typed:
+                raise StartError("Pairing cancelled - no code typed. "
+                                 "Nothing was changed. Double-click START "
+                                 "again when you have the code from "
+                                 "CardFlow More/Admin settings.")
+        else:
+            typed = code
+        try:
+            cfg = cardflow_live.pair(typed, name=name, server=server_url)
+        except cardflow_live.PairError as e:
+            if e.retryable and code is None and attempts < 3:
+                print()
+                print(e)
+                print("Try again with a fresh code "
+                      f"({3 - attempts} tries left).")
+                continue
+            raise StartError(str(e))
+        cardflow_live.save_config_file(config_path, cfg)
+        print(f"Live CardFlow: paired as {name}"
+              + (f" (owner: {cfg['owner']})" if cfg.get("owner") else "")
+              + ". Saved on this computer - no code needed next time.")
+        return cfg
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--test", action="store_true",
+                    help="isolated test mode (never touches live CardFlow)")
     ap.add_argument("--test-server-only", action="store_true")
     ap.add_argument("--name", default="Dustin-PC")
+    ap.add_argument("--pair-code", default=None,
+                    help="pairing code (normally typed at the prompt once)")
+    ap.add_argument("--server-url", default=None,
+                    help="live CardFlow URL override (testing)")
     args = ap.parse_args()
-    print("CardFlow Sync OS - one-click start (isolated test, not live CardFlow)")
-    print("No keys to type. Everything below is automatic.")
-    print()
+    test_mode = (args.test or args.test_server_only
+                 or os.environ.get("SYNC_OS_MODE", "").lower() == "test"
+                 or os.environ.get("SYNC_OS_TEST") == "1")
     try:
-        key = ensure_key()
-        ensure_test_server(key)
-        if args.test_server_only:
-            print("Test server is running in the background.")
-            return 0
-        ensure_registered(key, args.name)
-        ensure_sync_os()
+        if test_mode:
+            print("CardFlow Sync OS - ISOLATED TEST mode "
+                  "(not live CardFlow)")
+            print("No keys to type. Everything below is automatic.")
+            print()
+            key = ensure_key()
+            ensure_test_server(key)
+            if args.test_server_only:
+                print("Test server is running in the background.")
+                return 0
+            ensure_registered(key, args.name)
+            ensure_sync_os(CONFIG_PATH, mode="test")
+        else:
+            print("CardFlow Sync OS V0.5.0 - live CardFlow")
+            print("TCG (TCGCSV feed) is primary for identity + price; "
+                  "other sources are gap-fill only.")
+            print()
+            code = args.pair_code or os.environ.get("SYNC_OS_PAIRING_CODE")
+            ensure_live_paired(args.name, code=code,
+                               server_url=args.server_url)
+            ensure_sync_os(LIVE_CONFIG_PATH, mode="live")
     except StartError as e:
         print()
         print("Could not finish:")
@@ -219,7 +336,8 @@ def main():
         return 1
     print()
     print(f"Dashboard: {DASH_URL}")
-    print("Both parts keep running in the background (minimized).")
+    print("Sync OS keeps running in the background (minimized) and polls "
+          + ("the test server." if test_mode else "live CardFlow."))
     print("You can close this window.")
     if not args.no_browser:
         webbrowser.open(DASH_URL)

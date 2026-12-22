@@ -64,6 +64,7 @@ class Candidate:
     source_url: str = ""         # product-page URL
     permissions: str = ""        # permitted-use note for this data
     confidence: float = 0.0
+    priority: int = 100  # module priority; lower = primary source wins
     collected_at: float = 0.0
     extra: dict = field(default_factory=dict)
 

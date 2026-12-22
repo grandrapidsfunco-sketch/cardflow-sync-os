@@ -45,15 +45,15 @@ assert r["permissions"] and r["collected_at"]
 r2 = ResearchEngine([a, b], db).research(REQ)
 assert r2["found"] and r2["cached"] and a.calls == 1 and b.calls == 1, r2
 
-# 3. Multi-source agree + conflict flagged (rarity differs), best confidence wins
+# 3. Identical pipeline: primary verifies -> gap-fill NOT consulted
+#    (no game checked differently; Magic gets no extra check vs Yu-Gi-Oh)
 db = fresh()
-a = Fake("SourceA", 10, [cand("SourceA", rarity="common", conf=0.95)])
+a = Fake("SourceA", 10, [cand("SourceA", rarity="common", conf=0.95,
+                              image_url="https://img.example/bolt.jpg")])
 b = Fake("SourceB", 20, [cand("SourceB", rarity="mythic", conf=0.8)])
 r = ResearchEngine([a, b], db).research(REQ)
-assert r["found"] and r["rarity"] == "common" and r["conflicts_flagged"] == ["rarity"], r
-assert set(r["sources_agreeing"]) == {"SourceA", "SourceB"}
-rows = sqlite3.connect(db).execute("SELECT field FROM research_conflicts").fetchall()
-assert rows == [("rarity",)], rows
+assert r["found"] and r["source"] == "SourceA" and r["rarity"] == "common", r
+assert b.calls == 0 and r["sources_tried"] == ["SourceA"], r
 
 # 4. Exact-printing verification: wrong number/finish/name candidates rejected
 db = fresh()

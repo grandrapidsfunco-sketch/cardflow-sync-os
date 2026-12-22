@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Phase 4 pricing: TCGCSV authorized daily feed (never scrape TCGplayer).
+"""TCGCSV authorized daily feed: PRIMARY identity + price source
+(Dustin 2026-12-22, same as current CardFlow; Scryfall etc. are
+ gap-fill only). Never scrape TCGplayer.
 
 Terms/format checked 2026-12-22, see SOURCE-REGISTRY.md:
 - Updated once/day; check last-updated.txt, sync at most once/24h, store
@@ -29,8 +31,8 @@ Terms/format checked 2026-12-22, see SOURCE-REGISTRY.md:
 """
 import json, re, sqlite3, threading, time, urllib.request, urllib.error
 
-VERSION = "0.4.1"
-USER_AGENT = "CardFlowSyncOS/0.4.1 (Grand Rapids Fun Co.; pricing lookup)"
+VERSION = "0.5.0"
+USER_AGENT = "CardFlowSyncOS/0.5.0 (Grand Rapids Fun Co.; pricing lookup)"
 BASE = "https://tcgcsv.com"
 MIN_GAP = 0.1          # docs: include time.sleep(100ms) in update loop
 FEED_CACHE_S = 24 * 3600
@@ -249,6 +251,123 @@ def lookup_price(payload, db_path, opener=None, now=None):
         c.close()
 
 
+def _exact_products(products, name, number, game):
+    """Exact product match, identical verification for every game
+    (name + collector number). Only search ORDER differs: Yu-Gi-Oh is
+    number-first (exact printed number identifies the reprint), then
+    title; every other game is title-first, then number."""
+    def ext_of(prod):
+        return {e.get("name"): e.get("value")
+                for e in prod.get("extendedData") or []}
+    if _norm(game) == "yugioh":
+        pool = [(prod, ext_of(prod)) for prod in products
+                if _num_norm(ext_of(prod).get("Number")) == _num_norm(number)]
+        return [(prod, ext) for prod, ext in pool
+                if _norm(prod.get("name")) == _norm(name)]
+    pool = [(prod, ext_of(prod)) for prod in products
+            if _norm(prod.get("name")) == _norm(name)]
+    return [(prod, ext) for prod, ext in pool
+            if _num_norm(ext.get("Number")) == _num_norm(number)]
+
+
+def lookup_identity(payload, db_path, opener=None, now=None):
+    """Primary catalog identity from the TCGCSV feed: exact game category ->
+    set (code or exact name) -> product by exact name + collector number.
+    Same exactness rules as pricing; condition does not affect identity.
+    Finish is verified against the product's price subTypes when present.
+    Returns {found, name, set, set_code, number, finish, rarity, image_url,
+    source_url, product_id, feed_updated, ...} or a manual-review dict.
+    Ambiguous/missing = manual review, nothing invented/substituted."""
+    now = now or time.time()
+    game = _norm(payload.get("game"))
+    name = str(payload.get("name", "")).strip()
+    set_code = str(payload.get("set_code") or "").strip()
+    set_name = str(payload.get("set_name") or payload.get("set") or "").strip()
+    number = str(payload.get("number", "")).strip()
+    finish_in = str(payload.get("finish", "")).strip().lower()
+    if game not in CATEGORIES:
+        return _manual(f"No TCGCSV category mapped for game "
+                       f"'{payload.get('game')}'. Manual review; nothing invented.")
+    if not (name and number and (set_code or set_name)):
+        return _manual("Identity needs exact name, set, and collector number. "
+                       "Nothing guessed; manual review.")
+    subtypes = FINISH_SUBTYPES.get(finish_in) if finish_in else None
+    if finish_in and subtypes is None:
+        return _manual(f"Unknown finish '{payload.get('finish')}'. "
+                       "No substitute finish used; manual review.")
+    cat = CATEGORIES[game]
+    c = _db(db_path)
+    try:
+        groups, feed_updated = _feed_json(
+            c, f"groups:{cat}", f"{BASE}/tcgplayer/{cat}/groups", opener, now)
+        matches = [g for g in groups
+                   if (set_code and _norm(g.get("abbreviation")) == _norm(set_code))
+                   or (set_name and _norm(g.get("name")) == _norm(set_name))]
+        if set_code and set_name:
+            both = [g for g in matches
+                    if _norm(g.get("abbreviation")) == _norm(set_code)
+                    and _norm(g.get("name")) == _norm(set_name)]
+            matches = both or matches
+        if not matches:
+            return _manual(f"Set '{set_code or set_name}' not found in TCGCSV "
+                           "for this game. Manual review; nothing invented.")
+        if len(matches) > 1:
+            return _manual(f"Set '{set_code or set_name}' matches "
+                           f"{len(matches)} TCGCSV sets - ambiguous. "
+                           "Manual review; no set guessed.")
+        group = matches[0]
+        products, feed_updated = _feed_json(
+            c, f"products:{cat}:{group['groupId']}",
+            f"{BASE}/tcgplayer/{cat}/{group['groupId']}/products", opener, now)
+        exact = _exact_products(products, name, number, game)
+        if not exact:
+            return _manual(f"'{name}' #{number} not found in TCGCSV set "
+                           f"'{group['name']}'. Manual review; nothing invented.")
+        if len(exact) > 1:
+            return _manual(f"'{name}' #{number} matches {len(exact)} TCGCSV "
+                           "products in this set - ambiguous printing. "
+                           "Manual review; nothing guessed.")
+        product, ext = exact[0]
+        finish = ""
+        if subtypes:
+            prices, feed_updated = _feed_json(
+                c, f"prices:{cat}:{group['groupId']}",
+                f"{BASE}/tcgplayer/{cat}/{group['groupId']}/prices", opener, now)
+            avail = [r.get("subTypeName") for r in prices
+                     if r.get("productId") == product["productId"]]
+            hit = [st for st in subtypes if st in avail]
+            if avail and not hit:
+                return _manual(f"'{name}' #{number} has no '{subtypes[0]}' "
+                               f"finish in TCGCSV (available: "
+                               f"{', '.join(sorted(set(avail)))}). "
+                               "No substitute finish used; manual review.")
+            finish = hit[0] if hit else ""
+        return {"found": True, "manual_review": False,
+                "game": payload.get("game"), "name": product["name"],
+                "set": group["name"],
+                "set_code": group.get("abbreviation") or set_code,
+                "number": str(ext.get("Number") or number),
+                "finish": finish,
+                "rarity": ext.get("Rarity", "") or "",
+                "product_id": product["productId"],
+                "category_id": cat, "group_id": group["groupId"],
+                "source": "TCGCSV (authorized feed)",
+                "source_url": product.get("url", ""),
+                "product_page_url": product.get("url", ""),
+                "image_url": product.get("imageUrl", ""),
+                "original_image_url": product.get("imageUrl", ""),
+                "image_rights": "TCGCSV imageUrl reference only - rights not "
+                                "verified for download/store/display; "
+                                "verify before display",
+                "feed_updated": feed_updated, "collected_at": now,
+                "confidence": 1.0}
+    except Exception as e:
+        return _manual(f"TCGCSV identity lookup failed ({e}). Manual review; "
+                       "nothing invented.")
+    finally:
+        c.close()
+
+
 def _fetch_price(c, payload, game, name, set_code, set_name, number,
                  subtypes, condition, key, opener, now):
     cat = CATEGORIES[game]
@@ -273,12 +392,7 @@ def _fetch_price(c, payload, game, name, set_code, set_name, number,
     products, feed_updated = _feed_json(
         c, f"products:{cat}:{group['groupId']}",
         f"{BASE}/tcgplayer/{cat}/{group['groupId']}/products", opener, now)
-    exact = []
-    for p in products:
-        ext = {e.get("name"): e.get("value") for e in p.get("extendedData") or []}
-        if _norm(p.get("name")) == _norm(name) and \
-                _num_norm(ext.get("Number")) == _num_norm(number):
-            exact.append(p)
+    exact = [prod for prod, _ext in _exact_products(products, name, number, game)]
     if not exact:
         return _manual(f"'{name}' #{number} not found in TCGCSV set "
                        f"'{group['name']}'. Manual review; nothing invented.")

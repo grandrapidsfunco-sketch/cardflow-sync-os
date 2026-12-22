@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.4.1 Alpha - Phase 4: TCGCSV pricing.
+"""CardFlow Sync OS V0.5.0 Alpha - live CardFlow connection.
 
-Local dashboard + SQLite job queue (Phase 1) PLUS a device client that polls
-an ISOLATED test queue server (test_server.py, simulated cloud), processes
-jobs with the simulated catalog, and posts results back.
+Local dashboard + SQLite job queue PLUS a device client. Default mode is
+LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
+asks for it), then heartbeat/poll/result against
+https://cardflow-beta-production.up.railway.app/api/sync-os/* with the saved
+device token (cardflow_live.py). Isolated test mode (test_server.py) stays
+available via start_all.py --test / SYNC_OS_MODE=test and never touches live
+CardFlow. Live results never contain simulated demo data.
 
-No production CardFlow access. No scraping. Stdlib only.
-Device token lives in sync_os_config.json (created by register_device.py)
-or env vars. It is never shown on the dashboard.
+No scraping. Stdlib only. Device token lives in a gitignored config file
+(sync_os_live_config.json live / sync_os_config.json test) or env vars.
+It is never shown on the dashboard.
 """
 import json, os, sqlite3, threading, time, urllib.request, urllib.error, uuid, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-VERSION = "0.4.1 Alpha"
+import cardflow_live
+
+VERSION = "0.5.0 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -27,8 +33,9 @@ SIM_CATALOG = {
 }
 
 # --- connection state (plain words for dashboard) ---
-CONN = {"status": "Not connected (Phase 1 simulated jobs only)", "last_sync": None,
-        "device_name": None, "device_id": None, "server": None, "remote_done": 0}
+CONN = {"status": "Not connected yet", "last_sync": None,
+        "device_name": None, "device_id": None, "server": None, "remote_done": 0,
+        "mode": None, "owner": None}
 
 
 def load_config():
@@ -44,6 +51,12 @@ def load_config():
     cfg["device_id"] = os.environ.get("SYNC_OS_DEVICE_ID", cfg.get("device_id", ""))
     cfg["device_token"] = os.environ.get("SYNC_OS_DEVICE_TOKEN", cfg.get("device_token", ""))
     cfg["device_name"] = os.environ.get("SYNC_OS_DEVICE_NAME", cfg.get("device_name", ""))
+    if not cfg["device_token"]:
+        cfg["device_token"] = cfg.get("token", "")  # live pair response name
+    cfg["mode"] = os.environ.get("SYNC_OS_MODE", cfg.get("mode", "")) or (
+        "live" if "cardflow-beta" in str(cfg["server_url"]) else
+        "test" if cfg["server_url"] else "")
+    cfg["owner"] = cfg.get("owner", "")
     return cfg
 
 
@@ -99,13 +112,17 @@ def submit(payload, priority=2, remote_id=None):
     return {"id": jid, "status": "pending", "duplicate": False}
 
 
-def lookup(payload):
+def lookup(payload, allow_simulated=True):
     """General research engine (research/): interchangeable source modules,
     cache-first, exact-printing verification, conflicts flagged, manual
     review when no permitted source answers. Scryfall (Magic) is the first
-    enabled module; TCGCSV/TCGdex/YGOPRODeck/web-search are registered but
-    disabled pending terms checks. Simulated demo data only as a labeled
-    fallback for games with no enabled source yet. Never invents anything."""
+    enabled module; TCGCSV feed PRIMARY for identity+price; Scryfall gap-fill;
+    TCGdex/YGOPRODeck/One Piece/Lorcana/web-search are registered stubs,
+    disabled pending terms checks (top-ten games: Pokemon, Magic, Yu-Gi-Oh, One Piece, Lorcana,
+    Digimon, Weiss Schwarz, Flesh and Blood, Star Wars Unlimited,
+    Dragon Ball; TCGCSV primary for all, category verified per game). Simulated demo data is a
+    labeled fallback in TEST mode only -- live jobs never get it
+    (allow_simulated=False). Never invents anything."""
     from research import default_engine
     import pricing
     result = default_engine(DB_PATH).research(payload)
@@ -118,7 +135,7 @@ def lookup(payload):
     k = (str(payload.get("game", "")).lower(), str(payload.get("name", "")).lower(),
          str(payload.get("number", "")))
     hit = SIM_CATALOG.get(k)
-    if hit and str(payload.get("game", "")).strip().lower() not in ("magic", "magic: the gathering", "mtg"):
+    if allow_simulated and hit and str(payload.get("game", "")).strip().lower() not in ("magic", "magic: the gathering", "mtg"):
         out = {"found": True, "simulated": True, **hit,
                 "source": "Simulated catalog (not a real source yet)",
                 "manual_review": True,
@@ -165,9 +182,10 @@ def worker():
             log("error", f"Worker error: {e}"); time.sleep(1)
 
 
-# --- Phase 2 device client ---
+# --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=10):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.0 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -178,14 +196,51 @@ def _request(server, path, token, method="GET", data=None, timeout=10):
         return json.loads(r.read() or b"{}")
 
 
-def poll_once(cfg=None):
-    """One heartbeat + poll + process + result roundtrip. Returns jobs handled.
-    Raises on connection/auth failure so callers can show it plainly."""
-    cfg = cfg or load_config()
-    server, token = cfg.get("server_url", ""), cfg.get("device_token", "")
-    if not server or not token:
-        CONN["status"] = "Not connected (no device setup yet)"
-        return 0
+def _finish_local(local_id, result):
+    c = db()
+    c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
+              (json.dumps(result), time.time(), local_id))
+    c.commit(); c.close()
+
+
+def _poll_live(cfg, server, token):
+    """Live contract: POST /api/sync-os/heartbeat, /poll -> {job|null},
+    /result {job_id, result}. Drains up to 5 jobs per cycle."""
+    _request(server, "/api/sync-os/heartbeat", token, "POST", {})
+    handled, seen = 0, set()
+    while handled < 5:
+        got = _request(server, "/api/sync-os/poll", token, "POST", {})
+        job = got.get("job")
+        if not job:
+            break
+        if job.get("id") in seen:  # server re-sent same job: stop, no loop
+            log("warn", f"Live CardFlow re-sent job {job.get('id')}; pausing drain")
+            break
+        seen.add(job.get("id"))
+        payload = job.get("payload") or {}
+        local = submit(payload, job.get("priority", 2), remote_id=str(job["id"]))
+        result = lookup(payload, allow_simulated=False)  # never demo data live
+        for k in ("game", "name", "set", "set_code", "number", "finish",
+                  "condition", "requested"):
+            if payload.get(k) is not None:
+                result.setdefault(k, payload[k])
+        _request(server, "/api/sync-os/result", token, "POST",
+                 {"job_id": job["id"], "result": result})
+        _finish_local(local["id"], result)
+        handled += 1
+    CONN.update(status="Connected to live CardFlow", mode="live",
+                last_sync=time.time(),
+                device_name=cfg.get("device_name") or None,
+                device_id=cfg.get("device_id") or None, server=server,
+                owner=cfg.get("owner") or None)
+    CONN["remote_done"] += handled
+    if handled:
+        log("info", f"Live CardFlow: {handled} job(s) done, results sent back")
+    return handled
+
+
+def _poll_test(cfg, server, token):
+    """Isolated test server contract (unchanged Phase 2 endpoints)."""
     _request(server, "/api/heartbeat", token, "POST", {})
     got = _request(server, "/api/jobs/poll?limit=5", token)
     handled = 0
@@ -193,13 +248,10 @@ def poll_once(cfg=None):
         local = submit(job["payload"], job.get("priority", 2), remote_id=job["id"])
         result = lookup(job["payload"])
         _request(server, f"/api/jobs/{job['id']}/result", token, "POST", {"result": result})
-        # Mark the local copy done with the same result.
-        c = db()
-        c.execute("UPDATE jobs SET status='done',result=?,updated=? WHERE id=?",
-                  (json.dumps(result), time.time(), local["id"]))
-        c.commit(); c.close()
+        _finish_local(local["id"], result)
         handled += 1
-    CONN.update(status="Connected to isolated test server", last_sync=time.time(),
+    CONN.update(status="Connected to isolated test server", mode="test",
+                last_sync=time.time(),
                 device_name=cfg.get("device_name") or None,
                 device_id=cfg.get("device_id") or None, server=server)
     CONN["remote_done"] += handled
@@ -208,20 +260,49 @@ def poll_once(cfg=None):
     return handled
 
 
+def poll_once(cfg=None):
+    """One heartbeat + poll + process + result roundtrip. Returns jobs handled.
+    Raises on connection/auth failure so callers can show it plainly."""
+    cfg = cfg or load_config()
+    server = cfg.get("server_url", "")
+    token = cfg.get("device_token") or cfg.get("token", "")
+    if not server or not token:
+        CONN["status"] = ("Not connected yet - double-click "
+                          "START-CARDFLOW-SYNC-OS.bat and type the pairing "
+                          "code from CardFlow More/Admin settings")
+        return 0
+    mode = cfg.get("mode") or ("live" if "cardflow-beta" in server else "test")
+    if mode == "live":
+        return _poll_live(cfg, server, token)
+    return _poll_test(cfg, server, token)
+
+
 def client_loop():
     while True:
         cfg = load_config()
-        if cfg.get("server_url") and cfg.get("device_token"):
+        if cfg.get("server_url") and (cfg.get("device_token") or cfg.get("token")):
+            live = cfg.get("mode") == "live"
+            where = "Live CardFlow" if live else "Test server"
             try:
                 poll_once(cfg)
             except urllib.error.HTTPError as e:
-                CONN["status"] = ("Device token rejected (revoked?) - register again"
-                                  if e.code == 401 else f"Test server error {e.code}")
+                if e.code == 503 and live:
+                    CONN["status"] = ("CardFlow Sync OS tables are not set up "
+                                      "yet on the server (503) - will keep "
+                                      "trying; tell Steve")
+                elif e.code == 401 and live:
+                    CONN["status"] = ("Live sign-in rejected - run START again "
+                                      "and type a new pairing code from "
+                                      "CardFlow More/Admin settings")
+                elif e.code == 401:
+                    CONN["status"] = "Device token rejected (revoked?) - register again"
+                else:
+                    CONN["status"] = f"{where} error {e.code} - will keep trying"
                 log("error", f"Poll failed: HTTP {e.code}")
             except Exception as e:
-                CONN["status"] = "Test server unreachable - will keep trying"
+                CONN["status"] = f"{where} unreachable - will keep trying"
                 log("error", f"Poll failed: {e}")
-        time.sleep(5)
+        time.sleep(float(os.environ.get("SYNC_OS_POLL_SECONDS", "5")))
 
 
 def stats():
@@ -235,7 +316,12 @@ def stats():
         import resource; ram = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
     except Exception:
         ram = None
+    cfg = load_config()
     return {"version": VERSION, "mode": get_state(), "connection": CONN["status"],
+            "connection_mode": CONN["mode"] or cfg.get("mode") or None,
+            "owner": CONN["owner"] or cfg.get("owner") or None,
+            "games": cardflow_live.GAMES, "pipeline": cardflow_live.PIPELINE,
+            "pipeline_note": cardflow_live.PIPELINE_NOTE,
             "device_name": CONN["device_name"], "device_id": CONN["device_id"],
             "server": CONN["server"], "last_sync": CONN["last_sync"],
             "remote_done": CONN["remote_done"],
@@ -252,7 +338,7 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.4.1 Alpha · Phase 4 · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · Catalog: Scryfall module live (Magic) · eBay price manual review — not live CardFlow</p>
+<body><h1>CARD<b>FLOW</b> Sync OS</h1><p>V0.5.0 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
@@ -263,6 +349,11 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1p
 <div class=tile><div class=n id=uptime>–</div><div class=l>Running (minutes)</div></div>
 </div>
 <div class=card><div id=conn>Checking connection…</div><small id=sync></small></div>
+<div class=card><h3>Games we cover (top ten) &amp; settings</h3>
+<p><small>A source module is turned on only after its terms check is recorded in SOURCE-REGISTRY.md. TCG (TCGCSV feed) is primary for identity + price, same as CardFlow. Scryfall and other sources are gap-fill only. Identical pipeline for all top-ten games (scan/data/pricing) - Magic is not checked differently than Yu-Gi-Oh. Only exception: Yu-Gi-Oh number-first search priority. The rest are disabled stubs that fetch nothing until their terms checks are done.</small></p>
+<table><thead><tr><th>Game</th><th>Catalog</th><th>Pricing</th></tr></thead><tbody>
+__GAME_ROWS__
+</tbody></table></div>
 <div class=card><h3>Recent jobs</h3><table><thead><tr><th>Card</th><th>Status</th><th>Result</th></tr></thead>
 <tbody id=jobs></tbody></table></div>
 <div class=card><h3>Activity</h3><div id=log></div></div>
@@ -276,13 +367,17 @@ uptime.textContent=Math.floor(d.uptime_s/60);
 conn.innerHTML='<b>'+esc(d.connection)+'</b>'+(d.device_name?' · Device: '+esc(d.device_name):'')
  +(d.mode!=='running'?' · Processing '+esc(d.mode):'');
 sync.textContent=d.last_sync?('Last sync: '+new Date(d.last_sync*1000).toLocaleTimeString()
- +' · Jobs from test server done: '+d.remote_done):'No sync yet. Double-click START-CARDFLOW-SYNC-OS.bat to connect.';
+ +' · Jobs from '+(d.connection_mode==='live'?'live CardFlow':'test server')+' done: '+d.remote_done):'No sync yet. Double-click START-CARDFLOW-SYNC-OS.bat and type the pairing code from CardFlow More/Admin settings.';
 jobs.innerHTML=d.jobs.map(j=>{let p={},r={};try{p=JSON.parse(j.payload)}catch(e){}try{r=JSON.parse(j.result||'{}')}catch(e){}
 return '<tr><td>'+esc(p.name||'?')+' '+esc(p.number||'')+'</td><td>'+esc(j.status)+'</td><td>'
 +(j.status==='done'?(r.found?('Found · '+esc(r.set||'')+' #'+esc(r.number||'')+(r.pricing&&r.pricing.found?(' · Market $'+Number(r.pricing.market_price).toFixed(2)+' ('+esc(r.pricing.source)+(r.pricing.price_age?', '+esc(r.pricing.price_age):'')+(r.pricing.stale?', STALE - last known price kept':'')+')'):(r.pricing?' · Price: manual review':''))+(r.original_image_url?' · image ref saved':' · image: '+(r.image_status||'missing'))+(r.simulated?' · simulated':' · '+esc(r.source||'verified'))):esc(r.note||'Not found (nothing invented)')):esc(j.error||''))+'</td></tr>'}).join('')
 ||'<tr><td colspan=3>No jobs yet</td></tr>';
 log.innerHTML=d.log.map(l=>'<div><small>'+new Date(l.ts*1000).toLocaleTimeString()+'</small> '+esc(l.msg)+'</div>').join('')}
 load();setInterval(load,2000)</script></body></html>"""
+# Dashboard game rows come from the one scope list (cardflow_live.GAMES).
+PAGE = PAGE.replace("__GAME_ROWS__", "\n".join(
+    f"<tr><td>{g['game']}</td><td>{g['catalog']}</td><td>{g['pricing']}</td></tr>"
+    for g in cardflow_live.GAMES))
 
 
 class H(BaseHTTPRequestHandler):
@@ -296,7 +391,10 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = urlparse(self.path).path
         if p == "/api/stats": return self.send_json(stats())
-        if p == "/api/health": return self.send_json({"ok": True, "version": VERSION})
+        if p == "/api/health":
+            cfg = load_config()
+            return self.send_json({"ok": True, "version": VERSION,
+                                   "mode": CONN["mode"] or cfg.get("mode") or None})
         b = PAGE.encode(); self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -332,9 +430,13 @@ def main():
     threading.Thread(target=client_loop, daemon=True).start()
     cfg = load_config()
     print(f"CardFlow Sync OS {VERSION} dashboard: http://localhost:{PORT}")
-    print("Test server: " + (cfg["server_url"] if cfg.get("server_url") and cfg.get("device_token")
-                             else "not set up yet (double-click START-CARDFLOW-SYNC-OS.bat)"))
-    print("Isolated test only. Not production CardFlow. Ctrl+C to stop.")
+    if cfg.get("server_url") and cfg.get("device_token"):
+        label = "Live CardFlow" if cfg.get("mode") == "live" else "Test server"
+        print(f"{label}: {cfg['server_url']} (polling)")
+    else:
+        print("Not paired yet - double-click START-CARDFLOW-SYNC-OS.bat and "
+              "type the pairing code from CardFlow More/Admin settings.")
+    print("Ctrl+C to stop.")
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
 
 

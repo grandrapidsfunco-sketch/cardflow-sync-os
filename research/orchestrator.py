@@ -1,4 +1,11 @@
-"""Orchestrator: cache-first, sources in priority order, compare candidates,
+"""Orchestrator: IDENTICAL pipeline for every top-ten game (Dustin
+2026-12-22): cache -> TCGCSV primary identity+price -> that game's
+gap-fill source (terms-gated) -> manual review. Magic is not checked
+differently than Yu-Gi-Oh or any other game: if the primary verifies the
+exact printing, no extra game-specific check runs. Only exception:
+Yu-Gi-Oh search priority is exact printed number first, then title
+(number identifies the reprint) -- same verification, different order.
+Compare candidates,
 verify exact printing (name/set/number/finish), flag conflicts, save with
 source/date/permissions, manual-review flag when no permitted source answers.
 """
@@ -23,6 +30,15 @@ def _db(path):
     c.commit(); return c
 
 
+_FINISH_ALIASES = {"normal": "nonfoil", "regular": "nonfoil",
+                   "reverseholo": "reverseholofoil", "etched": "etchedfoil"}
+
+
+def _finish_norm(f):
+    n = norm(f)
+    return _FINISH_ALIASES.get(n, n)
+
+
 def verify(request, cand):
     """Exact-printing check. Returns list of mismatch reasons ([] = exact)."""
     bad = []
@@ -32,7 +48,8 @@ def verify(request, cand):
         bad.append(f"set '{cand.set_code}' != '{request.set_code}'")
     if request.number and norm(cand.number) != norm(request.number):
         bad.append(f"number '{cand.number}' != '{request.number}'")
-    if request.finish and cand.finish and norm(cand.finish) != norm(request.finish):
+    if request.finish and cand.finish and \
+            _finish_norm(cand.finish) != _finish_norm(request.finish):
         bad.append(f"finish '{cand.finish}' != '{request.finish}'")
     return bad
 
@@ -47,7 +64,7 @@ class ResearchEngine:
 
     def research(self, payload, _bypass_cache=False):
         req = payload if isinstance(payload, ResearchRequest) else ResearchRequest.from_payload(payload)
-        key = req.cache_key()
+        key = "v2|" + req.cache_key()  # v2: TCGCSV-primary priority
         c = _db(self.db_path)
         try:
             row = c.execute("SELECT * FROM research_cache WHERE cache_key=?", (key,)).fetchone()
@@ -63,7 +80,17 @@ class ResearchEngine:
                         return fresh
                 return self._result(req, cand, cached=True, sources_tried=[])
             tried, blocked, pending, exact, rejected = [], [], [], [], []
+            primary_priority = min(
+                (m.priority for m in self.modules
+                 if m.supports(req) and m.status == "enabled"), default=None)
             for m in self.modules:
+                if exact and primary_priority is not None and \
+                        m.priority > primary_priority and \
+                        any(cd.image_url for cd, _ in exact):
+                    # Primary verified identity (+image ref): identical stop
+                    # for every game, no extra game-specific check. A missing
+                    # image is a gap, so gap-fill still runs - same for all.
+                    break
                 if not m.supports(req):
                     continue
                 if m.status != "enabled":
@@ -96,7 +123,9 @@ class ResearchEngine:
                                  "reference saved. Flagged for manual review."),
                         "product_page_url": "",
                         "collected_at": time.time()}
-            exact.sort(key=lambda cb: (-cb[0].confidence, cb[0].source))
+            # Primary source wins (TCGCSV identity+price, Dustin 2026-12-22);
+            # gap-fill sources only run when primary cannot verify.
+            exact.sort(key=lambda cb: (cb[0].priority, -cb[0].confidence, cb[0].source))
             best = exact[0][0]
             conflicts = []
             for f in COMPARE_FIELDS:
@@ -144,7 +173,7 @@ class ResearchEngine:
         c = _db(self.db_path)
         try:
             row = c.execute("SELECT candidate FROM research_cache WHERE cache_key=?",
-                            (req.cache_key(),)).fetchone()
+                            ("v2|" + req.cache_key(),)).fetchone()
             if row:
                 cand = json.loads(row["candidate"])
                 cand["image_ref"] = {**empty_image_ref(
@@ -153,7 +182,7 @@ class ResearchEngine:
                          "permitted replacement yet. Flagged for manual review."),
                     "image_last_checked": time.time()}
                 c.execute("UPDATE research_cache SET candidate=? WHERE cache_key=?",
-                          (json.dumps(cand), req.cache_key())); c.commit()
+                          (json.dumps(cand), "v2|" + req.cache_key())); c.commit()
                 return {**self._result(req, cand, cached=True, sources_tried=[]),
                         "manual_review": True,
                         "image_check": f"link broken ({note}); no replacement found"}

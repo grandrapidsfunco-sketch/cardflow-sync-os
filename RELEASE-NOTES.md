@@ -1,3 +1,47 @@
+# V0.5.0 Alpha — Live CardFlow connection + TCGCSV primary + top-ten games (2026-12-22)
+
+- **Live by default:** double-click `START-CARDFLOW-SYNC-OS.bat`; first run
+  asks plainly for the pairing code from CardFlow More/Admin settings
+  (typed once), pairs against
+  `https://cardflow-beta-production.up.railway.app/api/sync-os/pair`,
+  saves the device token in gitignored `sync_os_live_config.json`, then
+  polls live (`/api/sync-os/heartbeat|poll|result`, Bearer token; poll
+  `{job|null}`, result `{job_id, result}`). Later runs: no typing.
+  No manual admin keys. Friendly errors: wrong/expired code (retry with a
+  fresh code, 3 tries), tables not set up yet (503, plain words, code not
+  used up), unreachable, rejected sign-in (re-pair).
+- **Isolated test mode kept:** `START-TEST-MODE.bat` /
+  `python start_all.py --test` / `SYNC_OS_MODE=test`. Modes refuse to mix.
+  Live results never contain simulated demo data.
+- **TCG primary:** TCG (TCGCSV feed) is primary for identity + price for
+  every game, same as current CardFlow (`pricing.lookup_identity` +
+  `lookup_price`, priority 10). Scryfall is Magic gap-fill only (20);
+  all other sources gap-fill stubs (30), web search (90).
+- **Top-ten games, identical pipeline:** Pokemon, Magic, Yu-Gi-Oh,
+  One Piece, Lorcana, Digimon, Weiss Schwarz, Flesh and Blood,
+  Star Wars Unlimited, Dragon Ball. Same scan/data/pricing process for
+  all — Magic is not checked differently than Yu-Gi-Oh; if TCGCSV
+  verifies the exact printing, no extra game-specific check runs.
+  **Only exception: Yu-Gi-Oh number-first search priority** (exact printed
+  number, then title). TCGCSV category wired for Pokemon/Magic/Yu-Gi-Oh/
+  One Piece; other six need category+terms verification next (Dragon
+  Ball: confirm game/category) and flag manual review until wired.
+  Gap-fill modules (TCGdex, YGOPRODeck, One Piece, Lorcana, Digimon,
+  Weiss Schwarz, Flesh and Blood, Star Wars Unlimited, Dragon Ball)
+  are terms-gated disabled stubs that fetch nothing.
+- Dashboard: live connection status, top-ten games/settings table,
+  identical-pipeline note. Registry/settings wording updated
+  (`SOURCE-REGISTRY.md`, dashboard, `cardflow_live.GAMES/PIPELINE`).
+- Tests: new `tests/test_live.py` (mock live server: pairing prompt +
+  retry, saved-pairing reuse, blank cancel, 503/wrong-code friendly
+  errors, heartbeat/poll-null/job/result contract, no simulated data
+  live, TCGCSV-primary identity fixture, primary-wins/no-extra-check,
+  top-ten scope + stubs, Yu-Gi-Oh number-first order-only) plus all
+  prior suites pass.
+- Update: download ZIP from GitHub, replace files, close old Sync OS
+  windows, double-click START-CARDFLOW-SYNC-OS.bat, type pairing code once.
+  Rollback: close windows, delete folder, remove device in CardFlow.
+
 # V0.4.1 Alpha — TCGplayer research + image refs + 48h pricing (2026-12-22)
 
 - **TCGPLAYER-RESEARCH.md**: permitted TCGplayer routes ranked — TCGCSV
