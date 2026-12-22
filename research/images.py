@@ -48,7 +48,9 @@ def verify_image(request, cand):
         reasons.append("image URL is the product-page URL, not an image")
     if norm(cand.name) != norm(request.name):
         reasons.append("image card name does not match request")
-    if request.set_code and cand.set_code and norm(cand.set_code) != norm(request.set_code):
+    wanted={norm(x) for x in (request.set_code,getattr(request,"set_name","")) if norm(x)}
+    have={norm(x) for x in (cand.set_code,getattr(cand,"set_name","")) if norm(x)}
+    if wanted and have and not (wanted & have):
         reasons.append("image set does not match request")
     if request.number and norm(cand.number) != norm(request.number):
         reasons.append("image collector number does not match request")

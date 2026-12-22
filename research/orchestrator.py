@@ -44,8 +44,12 @@ def verify(request, cand):
     bad = []
     if norm(cand.name) != norm(request.name):
         bad.append(f"name '{cand.name}' != '{request.name}'")
-    if request.set_code and cand.set_code and norm(cand.set_code) != norm(request.set_code):
-        bad.append(f"set '{cand.set_code}' != '{request.set_code}'")
+    # Set may arrive as code OR full name (catalog jobs used the name):
+    # exact if candidate code/name matches either requested value.
+    wanted={norm(x) for x in (request.set_code,request.set_name) if norm(x)}
+    have={norm(x) for x in (cand.set_code,cand.set_name) if norm(x)}
+    if wanted and have and not (wanted & have):
+        bad.append(f"set '{cand.set_code or cand.set_name}' != '{request.set_code or request.set_name}'")
     if request.number and norm(cand.number) != norm(request.number):
         bad.append(f"number '{cand.number}' != '{request.number}'")
     if request.finish and cand.finish and \
@@ -106,8 +110,8 @@ class ResearchEngine:
                     bad = verify(req, cand)
                     (rejected if bad else exact).append((cand, bad))
             if not exact:
-                reason = ("No permitted source verified this exact printing. "
-                          + ("Blocked/unavailable: " + "; ".join(blocked) + ". " if blocked else "")
+                reason = ("Could not verify this exact card yet - needs a human check. "
+                          + ("Extra source unavailable: " + "; ".join(blocked) + ". " if blocked else "")
                           + ("Awaiting terms check/config: " + "; ".join(pending) + ". " if pending else "")
                           + ("Rejected non-exact candidates: " +
                              "; ".join(f"{cd.source} ({', '.join(b)})" for cd, b in rejected) + ". "

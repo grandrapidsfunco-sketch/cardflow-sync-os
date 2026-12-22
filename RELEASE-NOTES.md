@@ -1,3 +1,8 @@
+# V0.5.3 Alpha — Poll + Magic matching fix (2026-12-22)
+
+- Catalog jobs that carried the full set name now match the TCG feed (name or code, plus group id).
+- Longer wait for CardFlow answers, automatic retry with back-off, plain activity wording.
+
 # V0.5.2 Alpha — Catalog data on dashboard (2026-12-22)
 
 - Dashboard shows CardFlow catalog per game + overall: total cards, photo %, price %, gaps left, jobs waiting/done, next daily missing check and next price refresh (48h default).

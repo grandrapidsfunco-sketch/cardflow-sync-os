@@ -45,7 +45,7 @@ class TcgcsvModule(SourceModule):
         payload = {"game": request.game, "name": request.name,
                    "set_code": request.set_code, "set": request.set_name,
                    "number": request.number, "finish": request.finish,
-                   "condition": request.condition}
+                   "condition": request.condition, "group_id": request.group_id}
         r = pricing.lookup_identity(payload, self.db_path, opener=self.opener)
         if not r.get("found"):
             return []  # gap: gap-fill sources / manual review take it from here

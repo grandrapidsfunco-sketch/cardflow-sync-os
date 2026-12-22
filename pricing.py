@@ -283,7 +283,7 @@ def lookup_price(payload, db_path, opener=None, now=None):
     if subtypes is None:
         return _manual(f"Unknown finish '{payload.get('finish')}'. "
                        "No substitute finish used; manual review.")
-    if not (name and number and (set_code or set_name)):
+    if not (name and number and (set_code or set_name or payload.get("group_id"))):
         return _manual("Pricing needs exact name, set, and collector number. "
                        "Nothing guessed; manual review.")
     policy = str(payload.get("price_refresh") or DEFAULT_REFRESH_POLICY).lower()
@@ -376,6 +376,18 @@ def _exact_products(products, name, number, game):
     return [(prod, ext) for prod, ext in pool
             if _number_match(ext.get("Number"), number)]
 
+def _match_group(groups, set_code, set_name, group_id=None):
+    """Exact set match. CardFlow catalog jobs historically put the full
+    set NAME in set_code (e.g. '30th Anniversary Edition'), so a value
+    may match either the abbreviation or the full group name. A known
+    TCGCSV group_id (sent by CardFlow catalog jobs) wins directly."""
+    if group_id not in (None, ""):
+        hit=[g for g in groups if str(g.get("groupId"))==str(group_id)]
+        if hit: return hit
+    wanted={_norm(x) for x in (set_code,set_name) if str(x or "").strip()}
+    return [g for g in groups if wanted & {_norm(g.get("abbreviation")),_norm(g.get("name"))}]
+
+
 def lookup_identity(payload, db_path, opener=None, now=None):
     """Primary catalog identity from the TCGCSV feed: exact game category ->
     set (code or exact name) -> product by exact name + collector number.
@@ -394,7 +406,7 @@ def lookup_identity(payload, db_path, opener=None, now=None):
     if game not in CATEGORIES:
         return _manual(f"No TCGCSV category mapped for game "
                        f"'{payload.get('game')}'. Manual review; nothing invented.")
-    if not (name and number and (set_code or set_name)):
+    if not (name and number and (set_code or set_name or payload.get("group_id"))):
         return _manual("Identity needs exact name, set, and collector number. "
                        "Nothing guessed; manual review.")
     subtypes = finish_subtypes(game, finish_in) if finish_in else None
@@ -406,14 +418,7 @@ def lookup_identity(payload, db_path, opener=None, now=None):
     try:
         groups, feed_updated = _feed_json(
             c, f"groups:{cat}", f"{BASE}/tcgplayer/{cat}/groups", opener, now)
-        matches = [g for g in groups
-                   if (set_code and _norm(g.get("abbreviation")) == _norm(set_code))
-                   or (set_name and _norm(g.get("name")) == _norm(set_name))]
-        if set_code and set_name:
-            both = [g for g in matches
-                    if _norm(g.get("abbreviation")) == _norm(set_code)
-                    and _norm(g.get("name")) == _norm(set_name)]
-            matches = both or matches
+        matches = _match_group(groups, set_code, set_name, payload.get('group_id'))
         if not matches:
             return _manual(f"Set '{set_code or set_name}' not found in TCGCSV "
                            "for this game. Manual review; nothing invented.")
@@ -481,14 +486,7 @@ def _fetch_price(c, payload, game, name, set_code, set_name, number,
     cat = CATEGORIES[game]
     groups, feed_updated = _feed_json(
         c, f"groups:{cat}", f"{BASE}/tcgplayer/{cat}/groups", opener, now)
-    matches = [g for g in groups
-               if (set_code and _norm(g.get("abbreviation")) == _norm(set_code))
-               or (set_name and _norm(g.get("name")) == _norm(set_name))]
-    if set_code and set_name:
-        both = [g for g in matches
-                if _norm(g.get("abbreviation")) == _norm(set_code)
-                and _norm(g.get("name")) == _norm(set_name)]
-        matches = both or matches
+    matches = _match_group(groups, set_code, set_name, payload.get('group_id'))
     if not matches:
         return _manual(f"Set '{set_code or set_name}' not found in TCGCSV "
                        f"for this game. Manual review; nothing invented.")
