@@ -1,3 +1,10 @@
+# V0.5.18 Alpha — Downloadable complete activity log (2026-12-22)
+
+- Dashboard top now shows the original CardFlow logo with Sync OS text beside it.
+- Activity card moved directly below the Catalog data card, with a **Download complete activity log** button. Screen still shows latest 20 lines; the download is every saved activity line on this computer, oldest first, as one text file (plus any plain .log files next to the app).
+- Existing saved log is kept: activity lives in the local database, and dashboard updates already preserve the database and .log files — updating to this version does not clear history.
+- Get it the normal way: dashboard Update card -> Check for update -> Update now.
+
 # V0.5.17 Alpha — Stability bundle (2026-12-22)
 
 - Claims 2,000 cards/poll, 24 workers, any work -> next chunk immediately, empty queue re-polls in 0.5s.
