@@ -1,3 +1,8 @@
+# V0.5.25 Alpha — Cards processed today tile (2026-12-23)
+
+- **New Jobs tiles:** Cards processed today + Jobs done today, beside lifetime Total cards processed. Today counts reset at midnight Eastern (America/New_York), persist across restart/update, and restore from CardFlow server today-counts when higher. Lifetime totals never reset.
+- Server side CardFlow V0.12.450: true 20%-per-day set slice, queue cap 2,000 cards, refill runs max 500.
+
 # V0.5.24 Alpha — Six games counted + totals restore (2026-12-22)
 
 - **Lorcana, Digimon, Weiss Schwarz, Flesh and Blood, Star Wars

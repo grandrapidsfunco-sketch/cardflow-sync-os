@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.24 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.25 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -21,7 +21,7 @@ import cardflow_live
 import dashboard_auth
 import updater
 
-VERSION = "0.5.24 Alpha"
+VERSION = "0.5.25 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -191,6 +191,22 @@ def _cards_in(c,statuses):
     q="SELECT payload FROM jobs WHERE status IN (%s)"%",".join("?"*len(statuses))
     return sum(_payload_cards(r["payload"]) for r in c.execute(q,statuses))
 
+def _et_today():
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime as _dt;return _dt.datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+    except Exception:
+        import datetime as _dt;return (_dt.datetime.now(_dt.timezone.utc)-_dt.timedelta(hours=5)).date().isoformat()
+def _today_bucket(c):
+    """Cards/jobs processed today (ET), persisted; resets at local
+    midnight, never touches lifetime totals."""
+    today=_et_today();row=c.execute("SELECT v FROM state WHERE k='processed_today'").fetchone()
+    try:td=json.loads(row["v"]) if row else {}
+    except Exception:td={}
+    if td.get("date")!=today:
+        td={"date":today,"cards":0,"jobs":0}
+        c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('processed_today',?)",(json.dumps(td),));c.commit()
+    return td
 def job_counters(c):
     """Jobs + cards, persisted. Cards processed is a running total in
     the state table (seeded once from done jobs) so it survives
@@ -206,7 +222,9 @@ def job_counters(c):
         processed=int(row["v"] or 0)
     brow=c.execute("SELECT v FROM state WHERE k='jobs_done_baseline'").fetchone()
     baseline=int(brow["v"] or 0) if brow else 0
-    return {"jobs_waiting":counts.get("pending",0)+counts.get("running",0),
+    td=_today_bucket(c)
+    return {"cards_processed_today":td.get("cards") or 0,"jobs_done_today":td.get("jobs") or 0,
+            "jobs_waiting":counts.get("pending",0)+counts.get("running",0),
             "jobs_done":counts.get("done",0)+baseline,
             "jobs_failed":counts.get("failed",0),
             "cards_waiting":_cards_in(c,("pending","running")),
@@ -219,7 +237,7 @@ def restore_totals(data):
     downgrading a local total that is already higher (old folder)."""
     if not isinstance(data,dict):return
     server_jobs=data.get("jobs_done");server_cards=data.get("cards_processed")
-    if not isinstance(server_jobs,int) and not isinstance(server_cards,int):return
+    if not isinstance(server_jobs,int) and not isinstance(server_cards,int) and not isinstance(data.get("cards_processed_today"),int):return
     c=db();changed=[]
     try:
         local_done=c.execute("SELECT COUNT(*) n FROM jobs WHERE status='done'").fetchone()["n"]
@@ -236,6 +254,12 @@ def restore_totals(data):
             if server_cards>processed:
                 c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('cards_processed',?)",(str(server_cards),))
                 changed.append(f"cards processed {server_cards:,}")
+        sc=data.get("cards_processed_today");sj=data.get("jobs_done_today")
+        if data.get("today_date")==_et_today() and (isinstance(sc,int) or isinstance(sj,int)):
+            td=_today_bucket(c)
+            if isinstance(sc,int) and sc>(td.get("cards") or 0):td["cards"]=sc
+            if isinstance(sj,int) and sj>(td.get("jobs") or 0):td["jobs"]=sj
+            c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('processed_today',?)",(json.dumps(td),))
         c.commit()
     finally:c.close()
     if changed:log("info","Restored totals from CardFlow ("+", ".join(changed)+") - local folder was behind the server")
@@ -252,6 +276,8 @@ def _mark_done(c,local_id,result):
     base=int(cur["v"]) if cur else _cards_in(c,("done",))-n
     c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('cards_processed',?)",
               (str(base+n),))
+    td=_today_bucket(c);td["cards"]=(td.get("cards") or 0)+n;td["jobs"]=(td.get("jobs") or 0)+1
+    c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('processed_today',?)",(json.dumps(td),))
 
 def recover():
     c = db(); n = c.execute("UPDATE jobs SET status='pending' WHERE status='running'").rowcount
@@ -714,6 +740,9 @@ def _merge_catalog(old,new):
     for k in ("jobs_done","cards_processed","jobs_processed"):
         if (old.get(k) or 0)>(out.get(k) or 0):out[k]=old[k]
     out["cards_processed_complete"]=bool(out.get("cards_processed_complete") or old.get("cards_processed_complete"))
+    if old.get("today_date")==out.get("today_date"):
+        for k in ("cards_processed_today","jobs_done_today"):
+            if (old.get(k) or 0)>(out.get(k) or 0):out[k]=old[k]
     return out
 def _save_catalog(data):
     try:
@@ -861,12 +890,14 @@ token from <b>sync_os_dashboard_token.txt</b> in that same folder:)</p>
 <button onclick="checkUpdate()">Check for update</button>
 <button class=alt id=upd_btn onclick="applyUpdate()" disabled>Update now</button></div>
 <div class=card><h3>Jobs</h3>
-<p><small>One job can be a whole set of cards. Jobs count the work packets; cards count every card inside them. Totals are saved on this computer and keep counting across restarts.</small></p>
+<p><small>One job can be a whole set of cards. Jobs count the work packets; cards count every card inside them. Totals are saved on this computer and keep counting across restarts. Today counts reset at midnight Eastern; lifetime totals never reset.</small></p>
 <div class=tiles>
 <div class=tile><div class=n id=pending>–</div><div class=l>Jobs waiting</div></div>
 <div class=tile><div class=n id=done>–</div><div class=l>Jobs done</div></div>
 <div class=tile><div class=n id=cards_waiting>–</div><div class=l>Cards waiting (in those jobs)</div></div>
 <div class=tile><div class=n id=cards_processed>–</div><div class=l>Total cards processed</div></div>
+<div class=tile><div class=n id=cards_today>–</div><div class=l>Cards processed today</div></div>
+<div class=tile><div class=n id=jobs_today>–</div><div class=l>Jobs done today</div></div>
 <div class=tile><div class=n id=failed>–</div><div class=l>Jobs failed</div></div>
 <div class=tile><div class=n id=uptime>–</div><div class=l>Running (minutes)</div></div>
 </div></div>
@@ -912,7 +943,7 @@ async function act(a){await fetch('/api/'+a,{method:'POST'});load()}
 async function demo(){await fetch('/api/demo',{method:'POST'});load()}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function load(){let d=await (await fetch('/api/stats')).json();
-let ct=d.counters||{};pending.textContent=(ct.jobs_waiting??((d.counts.pending||0)+(d.counts.running||0))).toLocaleString();done.textContent=(ct.jobs_done??d.counts.done??0).toLocaleString();failed.textContent=(ct.jobs_failed??d.counts.failed??0).toLocaleString();cards_waiting.textContent=(ct.cards_waiting??0).toLocaleString();cards_processed.textContent=(ct.cards_processed??0).toLocaleString();
+let ct=d.counters||{};pending.textContent=(ct.jobs_waiting??((d.counts.pending||0)+(d.counts.running||0))).toLocaleString();done.textContent=(ct.jobs_done??d.counts.done??0).toLocaleString();failed.textContent=(ct.jobs_failed??d.counts.failed??0).toLocaleString();cards_waiting.textContent=(ct.cards_waiting??0).toLocaleString();cards_processed.textContent=(ct.cards_processed??0).toLocaleString();cards_today.textContent=(ct.cards_processed_today??0).toLocaleString();jobs_today.textContent=(ct.jobs_done_today??0).toLocaleString();
 uptime.textContent=Math.floor(d.uptime_s/60);
 conn.innerHTML='<b>'+esc(d.connection)+'</b>'+(d.device_name?' · Device: '+esc(d.device_name):'')
  +(d.mode!=='running'?' · Processing '+esc(d.mode):'');
