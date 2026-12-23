@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 import cardflow_live
 import updater
 
-VERSION = "0.5.20 Alpha"
+VERSION = "0.5.21 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -658,6 +658,28 @@ def catalog_stats(force=False):
         data=_load_catalog()
         if data:CATALOG_CACHE["data"]=data
     fresh=data and data.get("games") and now-CATALOG_CACHE["at"]<60
+    if force:
+        # V0.5.21: Refresh now WAITS for CardFlow's recount and returns
+        # the new numbers. Before, it started a background fetch and
+        # the page reloaded instantly with the old numbers.
+        for _ in range(300):
+            if not CATALOG_CACHE["running"]:break
+            time.sleep(0.2)
+        CATALOG_CACHE["running"]=True
+        try:
+            cfg=load_config();server=cfg.get("server_url");token=cfg.get("device_token") or cfg.get("token","")
+            if not (server and token and "cardflow-beta" in str(server)):
+                return {"ok":False,"error":"not connected to CardFlow","games":(data or {}).get("games") or []}
+            got=_request(server,"/api/sync-os/stats",token,"POST",{"force":True},timeout=120)
+            if got and got.get("games"):
+                merged=_merge_catalog(CATALOG_CACHE["data"],got)
+                merged["ok"]=True;merged["forced"]=True
+                CATALOG_CACHE.update(at=time.time(),data=merged);_save_catalog(merged);return merged
+            return {"ok":False,"error":"CardFlow did not return catalog totals","games":(data or {}).get("games") or []}
+        except Exception as e:
+            return {"ok":False,"error":str(e)[:200],"games":(data or {}).get("games") or []}
+        finally:
+            CATALOG_CACHE["running"]=False
     if CATALOG_CACHE["running"]:return data
     if not force and fresh:return data
     if not force and data and now-CATALOG_CACHE["at"]<15:return data
@@ -783,7 +805,7 @@ catalog.innerHTML='<p>Jobs on CardFlow: <b>'+cat.jobs_pending+'</b> waiting · <
 else if(!catalog.querySelector('table'))catalog.textContent=(cat&&cat.message)?cat.message:'Catalog data not available yet (connect to live CardFlow first).';
 log.innerHTML=d.log.map(l=>'<div><small>'+new Date(l.ts*1000).toLocaleTimeString()+'</small> '+esc(l.msg)+'</div>').join('')}
 
-async function refreshCatalog(){catalog_refresh.disabled=true;catalog_status.textContent='Refreshing catalog stats…';try{await fetch('/api/catalog/refresh',{method:'POST'});await load();catalog_status.textContent='Refreshed '+new Date().toLocaleTimeString()+' - comparing vs yesterday.'}catch(e){catalog_status.textContent='Refresh failed - try again.'}catalog_refresh.disabled=false}
+async function refreshCatalog(){catalog_refresh.disabled=true;catalog_status.textContent='Refreshing catalog stats - counting now, this can take a minute…';try{let r=await fetch('/api/catalog/refresh',{method:'POST'});let j=await r.json();await load();catalog_status.textContent=j.ok?('Refreshed '+new Date().toLocaleTimeString()+' - comparing vs yesterday.'):'Refresh did not finish - showing last count. Try again.'}catch(e){catalog_status.textContent='Refresh failed - try again.'}catalog_refresh.disabled=false}
 async function checkUpdate(){upd_status.textContent='Checking GitHub…';try{let d=await (await fetch('/api/update/check')).json();
 if(d.error){upd_status.textContent='Check failed: '+d.error;return}
 upd_status.textContent=d.update_available?('Update available: V'+d.latest+' Alpha'):'You are up to date (latest V'+d.latest+').';
@@ -849,7 +871,7 @@ class H(BaseHTTPRequestHandler):
         elif p == "/api/jobs":
             return self.send_json(submit(data.get("payload", data), int(data.get("priority", 2))))
         elif p == "/api/catalog/refresh":
-            catalog_stats(force=True);return self.send_json({"ok":True,"refreshing":True})
+            got=catalog_stats(force=True);return self.send_json({"ok":bool(got.get("ok")),"refreshing":False,"error":got.get("error"),"last_check":got.get("last_check")})
         elif p == "/api/update/apply":
             try:
                 result = updater.download_and_apply()
