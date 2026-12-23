@@ -3,7 +3,7 @@ import os,sys,tempfile,time,threading
 sys.path.insert(0,os.path.join(os.path.dirname(__file__),".."))
 os.environ["SYNC_OS_DB"]=tempfile.mktemp(suffix=".db")
 import sync_os, pricing
-assert sync_os.VERSION=="0.5.18 Alpha"
+assert sync_os.VERSION=="0.5.19 Alpha"
 sync_os.CHUNK_TIMEOUT=2
 def fake_lookup(payload,allow_simulated=True):
     if payload.get("name")=="Hang": time.sleep(30)

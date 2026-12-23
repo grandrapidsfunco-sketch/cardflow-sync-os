@@ -1,4 +1,4 @@
-# V0.5.18 Alpha — Downloadable complete activity log (2026-12-22)
+# V0.5.19 Alpha — Downloadable complete activity log (2026-12-22)
 
 - Dashboard top now shows the original CardFlow logo with Sync OS text beside it.
 - Activity card moved directly below the Catalog data card, with a **Download complete activity log** button. Screen still shows latest 20 lines; the download is every saved activity line on this computer, oldest first, as one text file (plus any plain .log files next to the app).

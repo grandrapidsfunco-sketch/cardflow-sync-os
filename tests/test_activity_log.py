@@ -1,4 +1,4 @@
-"""V0.5.18: downloadable complete activity log.
+"""V0.5.19: downloadable complete activity log.
 
 Dashboard Activity screen shows latest 20; the download must contain
 EVERY saved line oldest-first (existing logs preserved), plus any
@@ -9,7 +9,7 @@ os.environ["SYNC_OS_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sync_os as s
 
-assert s.VERSION == "0.5.18 Alpha"
+assert s.VERSION == "0.5.19 Alpha"
 # More lines than the screen shows, incl. the kind Dustin saw.
 for i in range(30):
     s.log("info", f"Working: {i}/30 cards checked")

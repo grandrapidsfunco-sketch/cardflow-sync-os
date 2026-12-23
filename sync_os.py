@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.18 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.19 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -13,14 +13,14 @@ No scraping. Stdlib only. Device token lives in a gitignored config file
 (sync_os_live_config.json live / sync_os_config.json test) or env vars.
 It is never shown on the dashboard.
 """
-import json, os, sqlite3, threading, time, urllib.request, urllib.error, uuid, hashlib
+import json, os, random, sqlite3, threading, time, urllib.request, urllib.error, uuid, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 import cardflow_live
 import updater
 
-VERSION = "0.5.18 Alpha"
+VERSION = "0.5.19 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -155,6 +155,37 @@ def _payload_cards(payload):
         return len(p.get("cards") or [])
     return 1
 
+def _job_label(payload):
+    """Plain game/set label for Activity (V0.5.19: log hid identity)."""
+    if not isinstance(payload,dict):return "card"
+    game=payload.get("game") or "?"
+    if payload.get("kind")=="set":
+        return f"{game} · {payload.get('set_name') or payload.get('set_code') or 'set'} ({len(payload.get('cards') or [])} cards)"
+    return f"{game} · {payload.get('set_name') or payload.get('set') or ''} · {payload.get('name') or '?'} #{payload.get('number') or ''}".strip()
+def _content_key(payload):
+    """Content dedupe: same game/set/cards/scan = same work, whatever
+    new server job id it arrives under (repeats in Dec 22 log)."""
+    if not isinstance(payload,dict):return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
+    def ident(c):
+        return {k:str(c.get(k) or "").casefold() for k in ("game","name","set_code","set_name","group_id","number","finish")}
+    if payload.get("kind")=="set":
+        body={"kind":"set","game":str(payload.get("game") or "").casefold(),
+              "group_id":str(payload.get("group_id") or ""),"set_name":str(payload.get("set_name") or "").casefold(),
+              "scan":str(payload.get("scan") or ""),"cards":sorted(json.dumps(ident(c),sort_keys=True) for c in payload.get("cards") or [])}
+    else:
+        body={**ident(payload),"scan":str(payload.get("scan") or ""),"missing":sorted(payload.get("missing") or [])}
+    return hashlib.sha256(json.dumps(body,sort_keys=True).encode()).hexdigest()
+_POLL_LOCK=threading.Lock()
+_BACKOFF={"fails":0,"outage":False}
+def poll_backoff(fails):
+    return [5,15,30,60][min(max(fails,1)-1,3)]+random.uniform(0,1)
+def _pending_chunks():
+    c=db();row=c.execute("SELECT v FROM state WHERE k='pending_result_chunks'").fetchone();c.close()
+    try:return json.loads(row["v"]) if row else []
+    except Exception:return []
+def _save_pending_chunks(chunks):
+    c=db();c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('pending_result_chunks',?)",(json.dumps(chunks),));c.commit();c.close()
+
 def _cards_in(c,statuses):
     q="SELECT payload FROM jobs WHERE status IN (%s)"%",".join("?"*len(statuses))
     return sum(_payload_cards(r["payload"]) for r in c.execute(q,statuses))
@@ -199,18 +230,23 @@ def recover():
 
 
 def submit(payload, priority=2, remote_id=None, status='pending'):
-    key_src = {"remote_id": remote_id} if remote_id else payload
-    key = hashlib.sha256(json.dumps(key_src, sort_keys=True).encode()).hexdigest()
+    key = _content_key(payload)
     c = db()
-    row = c.execute("SELECT id,status FROM jobs WHERE dedupe=?", (key,)).fetchone()
+    row = c.execute("SELECT id,status,result FROM jobs WHERE dedupe=?", (key,)).fetchone()
     if row:
-        c.close(); return {"id": row["id"], "status": row["status"], "duplicate": True}
+        # Same content under a new server id: reuse, never re-lookup.
+        if remote_id:c.execute("UPDATE jobs SET remote_id=? WHERE id=?",(remote_id,row["id"]));c.commit()
+        out={"id": row["id"], "status": row["status"], "duplicate": True}
+        if row["result"]:
+            try:out["result"]=json.loads(row["result"])
+            except Exception:pass
+        c.close(); return out
     jid = str(uuid.uuid4())[:8]; now = time.time()
     c.execute("INSERT INTO jobs(id,dedupe,priority,status,payload,created,updated,remote_id) VALUES(?,?,?,?,?,?,?,?)",
               (jid, key, priority, status, json.dumps(payload), now, now, remote_id))
     c.commit(); c.close()
-    log("info", f"Job {jid} queued priority={priority} {payload.get('name','?')}"
-                + (f" (from test server {remote_id})" if remote_id else ""))
+    log("info", f"Job {jid} queued priority={priority} {_job_label(payload)}"
+                + (f" (server {remote_id})" if remote_id else ""))
     return {"id": jid, "status": status, "duplicate": False}
 
 
@@ -293,7 +329,7 @@ def worker():
 # --- device client: live CardFlow (default) or isolated test server ---
 def _request(server, path, token, method="GET", data=None, timeout=30):
     req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.18 (Grand Rapids Fun Co.)")
+    req.add_header("User-Agent", "CardFlowSyncOS/0.5.19 (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
     body = None
@@ -335,6 +371,8 @@ def _lookup_jobs(jobs):
     for job in jobs:
         payload=job.get("payload") or {}
         local=submit(payload,job.get("priority",2),remote_id=str(job["id"]),status="running")
+        if local.get("duplicate") and local.get("result") is not None:
+            meta.append((job,local["id"],-1,local["result"]));continue
         if payload.get("kind")=="set":
             cards=payload.get("cards") or []
             meta.append((job,local["id"],len(tasks),len(cards)))
@@ -374,8 +412,9 @@ def _lookup_jobs(jobs):
                 last_log=time.time()
             if done_n<len(tasks) and time.time()>=deadline:
                 stuck=len(tasks)-done_n
+                _sets=", ".join(sorted({_job_label(j.get("payload") or {}) for j,_,st,_n in meta if st>=0})[:5])
                 log("warn",f"Watchdog: {stuck} card lookup(s) stuck "
-                           f">{CHUNK_TIMEOUT}s - flagging them and moving on")
+                           f">{CHUNK_TIMEOUT}s in {_sets} - flagging them and moving on")
                 for i in range(len(tasks)):
                     if results[i] is None:
                         results[i]={"found":False,"manual_review":True,
@@ -385,6 +424,8 @@ def _lookup_jobs(jobs):
     done=[]
     for job,local_id,start,n in meta:
         payload=job.get("payload") or {}
+        if start==-1:  # duplicate content: stored result, no re-lookup
+            done.append((local_id,{"job_id":job["id"],"result":n}));continue
         if payload.get("kind")=="set":
             done.append((local_id,{"job_id":job["id"],"result":_set_result(payload,results[start:start+n])}))
         else:
@@ -413,6 +454,14 @@ def _poll_live(cfg, server, token):
     fetch still goes through the 100ms-gap source locks."""
     from concurrent.futures import ThreadPoolExecutor
     _request(server, "/api/sync-os/heartbeat", token, "POST", {})
+    _pend=_pending_chunks()
+    if _pend:  # resume unacked results first, no new claim yet
+        for entry in list(_pend):
+            _request(server, "/api/sync-os/result", token, "POST",
+                     {"results": entry["results"],"chunk_id":entry["chunk_id"]}, timeout=45)
+            _pend=[c for c in _pend if c.get("chunk_id")!=entry["chunk_id"]]
+            _save_pending_chunks(_pend)
+        log("info","Resent saved result chunk(s) after interruption - server dedupes by job")
     got = _request(server, "/api/sync-os/poll", token, "POST", {"limit": CLAIM, "cards": CLAIM_CARDS})
     queue = got.get("jobs") or ([got["job"]] if got.get("job") else [])
     seen, jobs = set(), []
@@ -423,7 +472,7 @@ def _poll_live(cfg, server, token):
     if jobs:
         CONN["status"] = f"Connected to live CardFlow - working on {len(jobs)} jobs"
         _cards=sum(len((j.get("payload") or {}).get("cards") or []) or 1 for j in jobs)
-        log("info", f"Working on {len(jobs)} jobs ({_cards} cards) from CardFlow")
+        log("info", f"Working on {len(jobs)} jobs ({_cards} cards) from CardFlow: " + ", ".join(_job_label(j.get("payload") or {}) for j in jobs[:8]))
         done = _lookup_jobs(jobs)
         # Send results in chunks of ~250 cards so a 1000-card poll
         # never exceeds the server request-size limit. Ack is fast
@@ -434,16 +483,29 @@ def _poll_live(cfg, server, token):
             if cur and cur_cards+n>500:chunks.append(cur);cur=[];cur_cards=0
             cur.append(r);cur_cards+=n
         if cur:chunks.append(cur)
-        for ci,chunk in enumerate(chunks):
-            log("info",f"Sending results {ci+1}/{len(chunks)} back to CardFlow")
+        # Idempotent resume: persist unsent chunks (stable chunk_id)
+        # BEFORE sending; ack removes each. Restart resends only
+        # unacked chunks; server dedupes by job_id.
+        pending=_pending_chunks()
+        for chunk in chunks:
+            cid=hashlib.sha256(",".join(sorted(str(r["job_id"]) for r in chunk)).encode()).hexdigest()[:16]
+            if cid not in {c.get("chunk_id") for c in pending}:
+                pending.append({"chunk_id":cid,"results":chunk})
+        _save_pending_chunks(pending)
+        for ci,entry in enumerate(list(pending)):
+            chunk=entry["results"]
+            _sets=", ".join(sorted({_job_label({"kind":"set","game":r["result"].get("game"),"set_name":r["result"].get("set_name"),"cards":r["result"].get("cards")}) if r["result"].get("kind")=="set" else _job_label(r["result"]) for r in chunk})[:5])
+            log("info",f"Sending results {ci+1}/{len(pending)} back to CardFlow ({_sets})")
             try:
                 _request(server, "/api/sync-os/result", token, "POST",
-                         {"results": chunk}, timeout=45)
+                         {"results": chunk,"chunk_id":entry["chunk_id"]}, timeout=45)
             except urllib.error.HTTPError as e:
                 if e.code not in (400, 404, 405):
                     raise
                 for r in chunk:  # older server without bulk: one by one
                     _request(server, "/api/sync-os/result", token, "POST", r, timeout=60)
+            pending=[c for c in pending if c.get("chunk_id")!=entry["chunk_id"]]
+            _save_pending_chunks(pending)
         c = db()
         for local_id, r in done:
             _mark_done(c,local_id,r["result"])
@@ -456,7 +518,8 @@ def _poll_live(cfg, server, token):
                 owner=cfg.get("owner") or None)
     CONN["remote_done"] += handled
     if handled:
-        log("info", f"Live CardFlow: {handled} job(s) done, results sent back")
+        _found=sum(r["result"].get("found_count",1 if r["result"].get("found") else 0) for _,r in done);_manual=sum(r["result"].get("manual_count",0 if r["result"].get("found") else 1) for _,r in done)
+        log("info", f"Live CardFlow: {handled} cards done ({_found} found, {_manual} need a human check), results sent back")
     return handled
 
 
@@ -477,7 +540,7 @@ def _poll_test(cfg, server, token):
                 device_id=cfg.get("device_id") or None, server=server)
     CONN["remote_done"] += handled
     if handled:
-        log("info", f"Test server: {handled} job(s) done, results sent back")
+        log("info", f"Test server: {handled} cards done, results sent back")
     return handled
 
 
@@ -493,17 +556,20 @@ def poll_once(cfg=None):
                           "code from CardFlow More/Admin settings")
         return 0
     mode = cfg.get("mode") or ("live" if "cardflow-beta" in server else "test")
-    if mode == "live":
-        return _poll_live(cfg, server, token)
-    return _poll_test(cfg, server, token)
+    if not _POLL_LOCK.acquire(blocking=False):
+        return 0  # single-flight: never poll while results are sending
+    try:
+        return _poll_live(cfg, server, token) if mode == "live" else _poll_test(cfg, server, token)
+    finally:
+        _POLL_LOCK.release()
 
 
 def cycle_wait(handled):
     # Full chunk -> next chunk immediately, continuous until queue empty.
     # Partial chunk -> 1s (refill may add more). Empty -> idle poll.
-    if handled > 0: return 0  # V0.5.18 any work -> next chunk immediately  # full-ish chunk: next poll immediately
+    if handled > 0: return 0  # V0.5.19 any work -> next chunk immediately  # full-ish chunk: next poll immediately
     if handled > 0: return 1
-    return 0.5  # V0.5.18 empty queue: refill is immediate server-side, poll again fast
+    return 2  # V0.5.19 empty queue: gentle poll, refill is server-side
 
 def client_loop(max_cycles=None):
     wait = float(os.environ.get("SYNC_OS_POLL_SECONDS", "5"))
@@ -516,6 +582,8 @@ def client_loop(max_cycles=None):
             where = "Live CardFlow" if live else "Test server"
             try:
                 handled = poll_once(cfg); wait = cycle_wait(handled)
+                if _BACKOFF["outage"]:
+                    log("info","CardFlow back - polling resumed");_BACKOFF.update(fails=0,outage=False)
             except urllib.error.HTTPError as e:
                 if e.code == 503 and live:
                     CONN["status"] = ("CardFlow Sync OS tables are not set up "
@@ -529,16 +597,20 @@ def client_loop(max_cycles=None):
                     CONN["status"] = "Device token rejected (revoked?) - register again"
                 else:
                     CONN["status"] = f"{where} error {e.code} - will keep trying"
-                log("error", f"Poll failed: HTTP {e.code}")
+                _BACKOFF["fails"]+=1;wait=poll_backoff(_BACKOFF["fails"])
+                if not _BACKOFF["outage"]:
+                    _BACKOFF["outage"]=True
+                    log("error", f"Poll failed: HTTP {e.code} - backing off, will retry quietly")
             except Exception as e:
                 slow = "timed out" in str(e).lower()
                 CONN["status"] = (f"{where} was slow to answer - "
                                   "will try again automatically" if slow
                                   else f"{where} unreachable - will keep trying")
-                log("error", "CardFlow was slow to answer - retrying "
-                    "automatically, nothing lost" if slow
-                    else f"Could not reach CardFlow ({e}) - retrying automatically")
-                wait = min(60, max(wait, 2) * 2)  # back off (never 0*2 busy-loop)
+                _BACKOFF["fails"]+=1;wait=poll_backoff(_BACKOFF["fails"])
+                if not _BACKOFF["outage"]:
+                    _BACKOFF["outage"]=True
+                    log("error", "CardFlow was slow to answer - backing off, nothing lost" if slow
+                        else f"Could not reach CardFlow ({e}) - backing off")
         if max_cycles is None or cycles < max_cycles: time.sleep(wait)
 
 
@@ -653,13 +725,13 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><img src="__LOGO__" alt="CardFlow" style="height:64px;width:auto"><h1 style="margin:0">Sync OS</h1></div><p>V0.5.18 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><img src="__LOGO__" alt="CardFlow" style="height:64px;width:auto"><h1 style="margin:0">Sync OS</h1></div><p>V0.5.19 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
 <div class=card><h3>Update</h3>
 <p><small>Checks GitHub for a newer Sync OS. Updating downloads it, backs up this version first, keeps your pairing and card data, and restarts by itself. No more manual ZIP downloads.</small></p>
-<p>You're on <b>V0.5.18 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
+<p>You're on <b>V0.5.19 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
 <button onclick="checkUpdate()">Check for update</button>
 <button class=alt id=upd_btn onclick="applyUpdate()" disabled>Update now</button></div>
 <div class=card><h3>Jobs</h3>
