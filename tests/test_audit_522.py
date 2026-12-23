@@ -11,13 +11,13 @@ os.environ["SYNC_OS_DB"] = os.path.join(tmp, "sync_os.db")
 os.environ["SYNC_OS_DASHBOARD_TOKEN"] = "test-dashboard-token-" + "x" * 32
 import cardflow_live, dashboard_auth, pricing, sync_os, updater
 
-assert sync_os.VERSION == "0.5.23 Alpha"
+assert sync_os.VERSION == "0.5.24 Alpha"
 for mod in (cardflow_live, dashboard_auth, pricing):
-    assert mod.VERSION == "0.5.23", mod
+    assert mod.VERSION == "0.5.24", mod
 import catalog, start_all, test_server
-assert catalog.VERSION == start_all.VERSION == "0.5.23"
-assert test_server.VERSION == "0.5.23 Alpha"
-assert "V0.5.23 Alpha" in sync_os.PAGE and "__VERSION__" not in sync_os.PAGE
+assert catalog.VERSION == start_all.VERSION == "0.5.24"
+assert test_server.VERSION == "0.5.24 Alpha"
+assert "V0.5.24 Alpha" in sync_os.PAGE and "__VERSION__" not in sync_os.PAGE
 assert os.environ["SYNC_OS_DASHBOARD_TOKEN"] not in sync_os.PAGE  # never embedded
 assert "dashboard_auth.dashboard_url" in open(os.path.join(BASE, "start_all.py")).read()
 print("version drift PASS")
@@ -104,17 +104,17 @@ def make_zip(version, extra=None):
     return buf.getvalue()
 
 with tempfile.TemporaryDirectory() as base:
-    open(os.path.join(base, "sync_os.py"), "w").write('VERSION = "0.5.23 Alpha"\n')
+    open(os.path.join(base, "sync_os.py"), "w").write('VERSION = "0.5.24 Alpha"\n')
     open(os.path.join(base, "sync_os_dashboard_token.txt"), "w").write("KEEP")
-    for v in ("0.5.23", "0.5.22", "0.4.99"):  # same + downgrades refused
+    for v in ("0.5.24", "0.5.22", "0.4.99"):  # same + downgrades refused
         try:
             updater.apply_zip(base, make_zip(v)); assert False, v
         except ValueError as e:
             assert "newer" in str(e), e
-    assert "0.5.23" in open(os.path.join(base, "sync_os.py")).read()
+    assert "0.5.24" in open(os.path.join(base, "sync_os.py")).read()
     # expected-version mismatch refused
     try:
-        updater.apply_zip(base, make_zip("0.5.25"), expected_version="0.5.24")
+        updater.apply_zip(base, make_zip("0.5.26"), expected_version="0.5.25")
         assert False
     except ValueError as e:
         assert "changed while updating" in str(e)
@@ -144,30 +144,30 @@ with tempfile.TemporaryDirectory() as base:
         updater.apply_zip(base, make_zip("0.5.24", {"../evil.txt": "x"})); assert False
     except ValueError:
         pass
-    assert "0.5.23" in open(os.path.join(base, "sync_os.py")).read()
+    assert "0.5.24" in open(os.path.join(base, "sync_os.py")).read()
     # single-flight: second concurrent apply refused
     assert updater._UPDATE_LOCK.acquire(blocking=False)
     try:
-        updater.apply_zip(base, make_zip("0.5.24")); assert False
+        updater.apply_zip(base, make_zip("0.5.25")); assert False
     except ValueError as e:
         assert "already running" in str(e)
     finally:
         updater._UPDATE_LOCK.release()
     # happy path still works + token file preserved
-    r = updater.apply_zip(base, make_zip("0.5.24"), expected_version="0.5.24")
-    assert r["version"] == "0.5.24"
+    r = updater.apply_zip(base, make_zip("0.5.25"), expected_version="0.5.25")
+    assert r["version"] == "0.5.25"
     assert open(os.path.join(base, "sync_os_dashboard_token.txt")).read() == "KEEP"
     # download_and_apply installs exactly the checked version
-    open(os.path.join(base, "sync_os.py"), "w").write('VERSION = "0.5.23 Alpha"\n')
+    open(os.path.join(base, "sync_os.py"), "w").write('VERSION = "0.5.24 Alpha"\n')
     def fake_fetch(url, timeout=30, max_bytes=None):
         if "raw.githubusercontent" in url:
-            return b'VERSION = "0.5.24 Alpha"'
-        return make_zip("0.5.25")  # changed under us
+            return b'VERSION = "0.5.25 Alpha"'
+        return make_zip("0.5.26")  # changed under us
     try:
         updater.download_and_apply(base, fetch=fake_fetch); assert False
     except ValueError as e:
         assert "changed while updating" in str(e)
-    assert "0.5.23" in open(os.path.join(base, "sync_os.py")).read()
+    assert "0.5.24" in open(os.path.join(base, "sync_os.py")).read()
 print("updater PASS")
 
 # --- catalog refresh lock: force + background never overlap ---

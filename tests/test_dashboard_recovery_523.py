@@ -13,8 +13,8 @@ os.environ.pop("SYNC_OS_DASHBOARD_TOKEN_FILE", None)
 os.environ.pop("SYNC_OS_NO_BROWSER", None)
 import dashboard_auth, sync_os, updater
 
-assert sync_os.VERSION == "0.5.23 Alpha"
-assert dashboard_auth.VERSION == "0.5.23"
+assert sync_os.VERSION == "0.5.24 Alpha"
+assert dashboard_auth.VERSION == "0.5.24"
 
 # Page: remembers token in this browser profile, plain recovery,
 # update flow stores token + waits for new version + refreshes.
@@ -85,9 +85,9 @@ with tempfile.TemporaryDirectory() as d:
     open(os.path.join(d, "sync_os.py"), "w").write(
         'VERSION = "0.5.22 Alpha"\n')
     open(os.path.join(d, "sync_os_dashboard_token.txt"), "w").write("KEEP")
-    r = updater.apply_zip(d, make_zip("0.5.23"),
-                          expected_version="0.5.23")
-    assert r["version"] == "0.5.23"
+    r = updater.apply_zip(d, make_zip("0.5.24"),
+                          expected_version="0.5.24")
+    assert r["version"] == "0.5.24"
     assert os.path.exists(os.path.join(d, "START-CARDFLOW-SYNC-OS.bat"))
     assert open(os.path.join(
         d, "sync_os_dashboard_token.txt")).read() == "KEEP"

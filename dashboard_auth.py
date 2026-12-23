@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local dashboard protection for CardFlow Sync OS (V0.5.23).
+"""Local dashboard protection for CardFlow Sync OS (V0.5.24).
 
 The dashboard binds to 127.0.0.1 only, but any website Dustin visits
 could otherwise POST to http://localhost:8765 (CSRF / DNS rebinding)
@@ -30,7 +30,7 @@ import os
 import secrets
 import urllib.parse
 
-VERSION = "0.5.23"
+VERSION = "0.5.24"
 TOKEN_FILE = "sync_os_dashboard_token.txt"
 TOKEN_HEADER = "X-Sync-OS-Token"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}

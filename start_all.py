@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-click start for CardFlow Sync OS V0.5.23 - LIVE CardFlow by default.
+"""One-click start for CardFlow Sync OS V0.5.24 - LIVE CardFlow by default.
 
 Double-click START-CARDFLOW-SYNC-OS.bat (Windows) or run: python start_all.py
 
@@ -22,7 +22,7 @@ import argparse, json, os, secrets, subprocess, sys, time, urllib.error, urllib.
 import cardflow_live
 import dashboard_auth
 
-VERSION = "0.5.23"
+VERSION = "0.5.24"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 KEY_PATH = os.environ.get("SYNC_OS_LOCAL_TEST_KEY_FILE",

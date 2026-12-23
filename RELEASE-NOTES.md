@@ -1,3 +1,16 @@
+# V0.5.24 Alpha — Six games counted + totals restore (2026-12-22)
+
+- **Lorcana, Digimon, Weiss Schwarz, Flesh and Blood, Star Wars
+  Unlimited, Dragon Ball get real numbers:** CardFlow V0.12.440 counts
+  them from the TCGplayer information feed in the background
+  (resumable, smallest games first). While a game is still being
+  counted its row shows the count so far with a "(counting…)" label,
+  never a finished-looking total.
+- **Local totals restore from CardFlow:** a fresh Sync OS folder no
+  longer shows Jobs done / Total cards processed at zero when
+  CardFlow already has the work. Tiles restore from the server
+  totals and never go backwards.
+
 # V0.5.23 Alpha — Update-now dashboard lockout fix (2026-12-22)
 
 - **No more token lockout after Update now:** the restart helper now

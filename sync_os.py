@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.23 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.24 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -21,7 +21,7 @@ import cardflow_live
 import dashboard_auth
 import updater
 
-VERSION = "0.5.23 Alpha"
+VERSION = "0.5.24 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -204,11 +204,41 @@ def job_counters(c):
                   (str(processed),));c.commit()
     else:
         processed=int(row["v"] or 0)
+    brow=c.execute("SELECT v FROM state WHERE k='jobs_done_baseline'").fetchone()
+    baseline=int(brow["v"] or 0) if brow else 0
     return {"jobs_waiting":counts.get("pending",0)+counts.get("running",0),
-            "jobs_done":counts.get("done",0),
+            "jobs_done":counts.get("done",0)+baseline,
             "jobs_failed":counts.get("failed",0),
             "cards_waiting":_cards_in(c,("pending","running")),
             "cards_processed":processed}
+
+def restore_totals(data):
+    """V0.5.24: a fresh local folder/database must not show zero
+    tiles when CardFlow already has the work done. Restore jobs-done
+    baseline + cards-processed from the server totals, never
+    downgrading a local total that is already higher (old folder)."""
+    if not isinstance(data,dict):return
+    server_jobs=data.get("jobs_done");server_cards=data.get("cards_processed")
+    if not isinstance(server_jobs,int) and not isinstance(server_cards,int):return
+    c=db();changed=[]
+    try:
+        local_done=c.execute("SELECT COUNT(*) n FROM jobs WHERE status='done'").fetchone()["n"]
+        if isinstance(server_jobs,int) and server_jobs>0:
+            row=c.execute("SELECT v FROM state WHERE k='jobs_done_baseline'").fetchone()
+            baseline=int(row["v"] or 0) if row else 0
+            want=max(baseline,server_jobs-local_done)
+            if want!=baseline:
+                c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('jobs_done_baseline',?)",(str(want),))
+                changed.append(f"jobs done {local_done+want:,}")
+        if isinstance(server_cards,int) and server_cards>0:
+            row=c.execute("SELECT v FROM state WHERE k='cards_processed'").fetchone()
+            processed=int(row["v"] or 0) if row else _cards_in(c,("done",))
+            if server_cards>processed:
+                c.execute("INSERT OR REPLACE INTO state(k,v) VALUES('cards_processed',?)",(str(server_cards),))
+                changed.append(f"cards processed {server_cards:,}")
+        c.commit()
+    finally:c.close()
+    if changed:log("info","Restored totals from CardFlow ("+", ".join(changed)+") - local folder was behind the server")
 
 def _mark_done(c,local_id,result):
     """Mark done once; add its cards to the persisted total."""
@@ -673,7 +703,7 @@ def _merge_catalog(old,new):
             games.append({**o,"stale":True,"stale_since":o.get("stale_since") or o.get("as_of") or o.get("checked_at")})
         else:games.append(g)
     out={**new,"games":games}
-    if all((g.get("cards") or 0)>0 for g in games) and all(g.get("photos") is not None for g in games):
+    if all((g.get("cards") or 0)>0 and not g.get("counting") for g in games) and all(g.get("photos") is not None for g in games):  # V0.5.24 partial count never claims complete
         tot={k:sum(g.get(k) or 0 for g in games) for k in ("cards","photos","prices")}
         out["overall"]={"cards":tot["cards"],"photos":tot["photos"],"prices":tot["prices"],
           "photo_pct":round(100*tot["photos"]/tot["cards"],2),"price_pct":round(100*tot["prices"]/tot["cards"],2),
@@ -681,6 +711,9 @@ def _merge_catalog(old,new):
     elif (old.get("overall") or {}).get("cards"):out["overall"]=old["overall"]
     for k in ("jobs_pending","jobs_done"):
         if out.get(k) is None:out[k]=old.get(k) or 0
+    for k in ("jobs_done","cards_processed","jobs_processed"):
+        if (old.get(k) or 0)>(out.get(k) or 0):out[k]=old[k]
+    out["cards_processed_complete"]=bool(out.get("cards_processed_complete") or old.get("cards_processed_complete"))
     return out
 def _save_catalog(data):
     try:
@@ -704,6 +737,7 @@ def _catalog_fetch_locked(force):
                  timeout=120 if force else 30,live=True)
     if got and got.get("games"):
         merged=_merge_catalog(CATALOG_CACHE["data"],got)
+        restore_totals(merged)  # V0.5.24 fresh folder tiles restore from server
         merged["ok"]=True
         if force:merged["forced"]=True
         CATALOG_CACHE.update(at=time.time(),data=merged);_save_catalog(merged)
@@ -720,7 +754,8 @@ def catalog_stats(force=False):
     now=time.time();data=CATALOG_CACHE["data"]
     if not data:
         data=_load_catalog()
-        if data:CATALOG_CACHE["data"]=data
+        if data:
+            CATALOG_CACHE["data"]=data;restore_totals(data)
     if force:
         if not _CATALOG_LOCK.acquire(timeout=150):
             return {"ok":False,"error":"a catalog refresh is already running - try again in a minute",
@@ -889,7 +924,7 @@ let label=p.kind==='set'?('Set: '+esc(p.set_name||p.game||'set')+' ('+((p.cards|
 ||'<tr><td colspan=3>No jobs yet</td></tr>';
 let cat=d.catalog;
 if(cat&&cat.games){let ch=(g,k,u)=>g.change?(' <small>('+(g.change[k]>=0?'+':'')+g.change[k]+u+' vs yesterday)</small>'):'';
-let row=g=>g.cards==null?'<tr><td>'+esc(g.game)+'</td><td colspan=4>Counting…</td></tr>':'<tr><td>'+esc(g.game)+(g.stale?' <small>(last count)</small>':'')+'</td><td>'+g.cards.toLocaleString()+ch(g,'cards','')+'</td><td>'+g.photo_pct+'%'+ch(g,'photo_pct','%')+'</td><td>'+g.price_pct+'%'+ch(g,'price_pct','%')+'</td><td>'+g.gaps.toLocaleString()+ch(g,'gaps','')+'</td></tr>';
+let row=g=>g.cards==null?'<tr><td>'+esc(g.game)+'</td><td colspan=4>Counting…</td></tr>':'<tr><td>'+esc(g.game)+(g.counting?' <small>(counting…)</small>':g.stale?' <small>(last count)</small>':'')+'</td><td>'+g.cards.toLocaleString()+ch(g,'cards','')+'</td><td>'+g.photo_pct+'%'+ch(g,'photo_pct','%')+'</td><td>'+g.price_pct+'%'+ch(g,'price_pct','%')+'</td><td>'+g.gaps.toLocaleString()+ch(g,'gaps','')+'</td></tr>';
 catalog.innerHTML='<p>Jobs on CardFlow: <b>'+cat.jobs_pending+'</b> waiting · <b>'+cat.jobs_done+'</b> done · Price refresh every '+cat.refresh_hours+' hours · Next daily missing check: '+esc((cat.next_daily_recheck||'').slice(0,16).replace('T',' '))+' UTC · Next price refresh: '+esc((cat.next_price_refresh||'manual').slice(0,16).replace('T',' '))+(cat.next_price_refresh?' UTC':'')+'</p>'
 +'<table><thead><tr><th>Game</th><th>Total cards</th><th>With photo</th><th>With price</th><th>Gaps left</th></tr></thead><tbody>'
 +cat.games.map(row).join('')+row({...cat.overall,game:'All games'})+'</tbody></table>'
@@ -897,7 +932,7 @@ catalog.innerHTML='<p>Jobs on CardFlow: <b>'+cat.jobs_pending+'</b> waiting · <
 else if(!catalog.querySelector('table'))catalog.textContent=(cat&&cat.message)?cat.message:'Catalog data not available yet (connect to live CardFlow first).';
 log.innerHTML=d.log.map(l=>'<div><small>'+new Date(l.ts*1000).toLocaleTimeString()+'</small> '+esc(l.msg)+'</div>').join('')}
 
-async function refreshCatalog(){catalog_refresh.disabled=true;catalog_status.textContent='Refreshing catalog stats - counting now, this can take a minute…';try{let r=await fetch('/api/catalog/refresh',{method:'POST'});let j=await r.json();await load();catalog_status.textContent=j.ok?('Refreshed '+new Date().toLocaleTimeString()+' - comparing vs yesterday.'):'Refresh did not finish - showing last count. Try again.'}catch(e){catalog_status.textContent='Refresh failed - try again.'}catalog_refresh.disabled=false}
+async function refreshCatalog(){catalog_refresh.disabled=true;catalog_status.textContent='Refreshing catalog stats - counting now, this can take a minute…';try{let r=await fetch('/api/catalog/refresh',{method:'POST'});let j=await r.json();await load();catalog_status.textContent=j.ok?((j.counting_games&&j.counting_games.length)?'Counting the newer games - numbers shown are the count so far and keep updating.':'Refreshed '+new Date().toLocaleTimeString()+' - comparing vs yesterday.'):'Refresh did not finish - showing last count. Try again.'}catch(e){catalog_status.textContent='Refresh failed - try again.'}catalog_refresh.disabled=false}
 async function checkUpdate(){upd_status.textContent='Checking GitHub…';try{let d=await (await fetch('/api/update/check')).json();
 if(d.error){upd_status.textContent='Check failed: '+d.error;return}
 upd_status.textContent=d.update_available?('Update available: V'+d.latest+' Alpha'):'You are up to date (latest V'+d.latest+').';
