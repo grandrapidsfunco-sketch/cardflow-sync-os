@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-click self-update for CardFlow Sync OS (V0.5.22).
+"""One-click self-update for CardFlow Sync OS (V0.5.23).
 
 Dashboard "Update" card -> Check for update -> Update now.
 Downloads the GitHub main ZIP, backs up current code, replaces code files
@@ -12,9 +12,18 @@ installed one (never a downgrade, never the same), must match the
 version the check just showed, download/ZIP/entry sizes are capped,
 paths/duplicates/symlinks are validated before anything is touched,
 and only one update can run at a time (single-flight).
+
+V0.5.23 lockout fix: the restart helper relaunches Sync OS and then
+reopens the dashboard with its private #token link by itself. The
+V0.5.22 update stranded the already-open tab (which had no token yet)
+on a prompt telling Dustin to find the START file; Update now must
+never require hunting for that file. The token is read from its
+preserved file at reopen time and is never a process argument/log.
 """
 import io, os, re, shutil, stat, subprocess, sys, threading, time
-import urllib.error, urllib.parse, urllib.request, zipfile
+import urllib.error, urllib.parse, urllib.request, webbrowser, zipfile
+
+import dashboard_auth
 
 REPO = "grandrapidsfunco-sketch/cardflow-sync-os"
 RAW_VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/main/sync_os.py"
@@ -283,11 +292,21 @@ def download_and_apply(base=BASE, fetch=_fetch):
     return {**info, **result, "applied": True}
 
 
-def restart(base=BASE):
+def _dashboard_port(port=None):
+    try:
+        return int(port or os.environ.get("SYNC_OS_PORT") or 8765)
+    except Exception:
+        return 8765
+
+
+def restart(base=BASE, port=None):
     """Spawn a helper that relaunches sync_os.py after this process exits,
-    then exit. Helper inherits env (config paths/port from start_all)."""
+    then exit. Helper inherits env (config paths/port from start_all)
+    and reopens the private dashboard link once the new version is up.
+    Only the port rides in argv - never the dashboard token."""
     helper = [sys.executable, os.path.join(base, "updater.py"),
-              "--restart-helper", str(os.getpid())]
+              "--restart-helper", str(os.getpid()),
+              str(_dashboard_port(port))]
     kwargs = {"cwd": base, "env": dict(os.environ)}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_CONSOLE
@@ -298,22 +317,62 @@ def restart(base=BASE):
     os._exit(0)
 
 
-def _restart_helper(old_pid):
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _dashboard_healthy(port):
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{int(port)}/api/health")
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _restart_helper(old_pid, port=None, base=BASE, popen=subprocess.Popen,
+                    opener=webbrowser.open, sleep=time.sleep,
+                    pid_alive=_pid_alive, healthy=_dashboard_healthy):
+    """Wait for the old process, relaunch Sync OS, then reopen the
+    dashboard with its private link (V0.5.23: no START-file hunt
+    after Update now). Returns True when the browser was opened."""
+    port = _dashboard_port(port)
     # Wait for old process to exit (port frees), then relaunch dashboard.
     for _ in range(60):
-        try:
-            os.kill(old_pid, 0)
-        except OSError:
+        if not pid_alive(old_pid):
             break
-        time.sleep(0.5)
-    time.sleep(1)
-    log = open(os.path.join(BASE, "sync_os_update_restart.log"), "ab")
-    subprocess.Popen([sys.executable, os.path.join(BASE, "sync_os.py")],
-                     cwd=BASE, env=dict(os.environ), stdout=log, stderr=log)
+        sleep(0.5)
+    sleep(1)
+    log = open(os.path.join(base, "sync_os_update_restart.log"), "ab")
+    popen([sys.executable, os.path.join(base, "sync_os.py")],
+          cwd=base, env=dict(os.environ), stdout=log, stderr=log)
+    if os.environ.get("SYNC_OS_NO_BROWSER") == "1":
+        return False
+    # Wait until the new version answers, then open the private link.
+    # The token comes from its preserved file and rides only in the
+    # URL fragment; it is never logged or passed as an argument.
+    for _ in range(60):
+        if healthy(port):
+            try:
+                opener(dashboard_auth.dashboard_url(port, base), new=0)
+                return True
+            except Exception:
+                return False
+        sleep(0.5)
+    return False
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--restart-helper":
-        _restart_helper(int(sys.argv[2]))
+        # Older versions spawn us with just the pid; port then comes
+        # from SYNC_OS_PORT / the 8765 default, and we still reopen
+        # the private dashboard link for them.
+        _restart_helper(int(sys.argv[2]),
+                        int(sys.argv[3]) if len(sys.argv) > 3 else None)
     else:
         print(check_latest())

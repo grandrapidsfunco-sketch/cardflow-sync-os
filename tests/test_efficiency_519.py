@@ -2,7 +2,7 @@ import os,sys,tempfile
 os.environ['SYNC_OS_DB']=tempfile.mktemp(suffix='.db')
 sys.path.insert(0,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sync_os as s
-assert s.VERSION=="0.5.22 Alpha"
+assert s.VERSION=="0.5.23 Alpha"
 # backoff ladder
 assert 5<=s.poll_backoff(1)<=6 and 15<=s.poll_backoff(2)<=16 and 60<=s.poll_backoff(9)<=61
 # content dedupe ignores server id + card order

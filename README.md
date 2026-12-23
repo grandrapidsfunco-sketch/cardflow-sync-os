@@ -1,4 +1,4 @@
-# CardFlow Sync OS — V0.5.22 Alpha (live CardFlow)
+# CardFlow Sync OS — V0.5.23 Alpha (live CardFlow)
 
 **Live connection:** Sync OS pairs once with live CardFlow
 (`https://cardflow-beta-production.up.railway.app/api/sync-os/*`, server
@@ -45,8 +45,8 @@ references only, never downloaded.
    is not ready — wait for Steve, then double-click START again; no code
    is used up.
 5. Dashboard opens (START opens it with its private link so other
-   websites cannot control Sync OS - always open it from START,
-   not an old bookmark) and should say
+   websites cannot control Sync OS; the browser remembers it, and
+   Update now reopens it by itself after restarting) and should say
    **Connected to live CardFlow**. Sync OS keeps polling in the background.
 
 Later runs need **no typing** — the pairing is saved in
@@ -69,9 +69,14 @@ Close live Sync OS windows first — it refuses to mix modes and says so.
   heartbeat / poll / result, revocable server-side per device.
 - Dashboard (127.0.0.1 only): every API call needs the random token in
   `sync_os_dashboard_token.txt` (gitignored, kept across updates).
-  START opens the page with the token in the URL `#fragment` (never
-  sent to a server, stripped from the address bar); Host/Origin are
-  checked too, so visited websites cannot pause/update Sync OS.
+  START and the Update-now restart open the page with the token in
+  the URL `#fragment` (never sent to a server, stripped from the
+  address bar) and the browser remembers it, so an update never
+  strands the open tab on a token prompt; Host/Origin are checked
+  too, so visited websites cannot pause/update Sync OS. If a tab
+  ever asks for the private link, press the Windows key, type
+  `START-CARDFLOW-SYNC-OS.bat`, and click the result - Update now
+  does not remove that file.
 - Updates: ZIP must be a strictly newer version than installed (no
   downgrade), match the checked version, and pass size/path caps;
   one update at a time.

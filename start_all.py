@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-click start for CardFlow Sync OS V0.5.22 - LIVE CardFlow by default.
+"""One-click start for CardFlow Sync OS V0.5.23 - LIVE CardFlow by default.
 
 Double-click START-CARDFLOW-SYNC-OS.bat (Windows) or run: python start_all.py
 
@@ -22,7 +22,7 @@ import argparse, json, os, secrets, subprocess, sys, time, urllib.error, urllib.
 import cardflow_live
 import dashboard_auth
 
-VERSION = "0.5.22"
+VERSION = "0.5.23"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 KEY_PATH = os.environ.get("SYNC_OS_LOCAL_TEST_KEY_FILE",
@@ -355,7 +355,7 @@ def main():
     if not args.no_browser:
         # Token rides in the #fragment: browsers never send it to a
         # server, and the page strips it from the address bar.
-        webbrowser.open(DASH_URL + "/#token=" + dashboard_auth.ensure_token(BASE))
+        webbrowser.open(dashboard_auth.dashboard_url(DASH_PORT, BASE))
     return 0
 
 

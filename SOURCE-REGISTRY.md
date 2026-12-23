@@ -7,7 +7,7 @@ engine, not a scraper targeting TCGplayer or any single site: no bypassing
 CAPTCHA, authentication, access restrictions, or rate limits — a blocked or
 unpermitted source means manual review, not a workaround.
 
-## Module registry (V0.5.22) — TCGCSV primary, others gap-fill
+## Module registry (V0.5.23) — TCGCSV primary, others gap-fill
 
 **Dustin 2026-12-22: use TCG (TCGCSV feed) for everything — identity +
 price primary, same as current CardFlow. Scryfall and every other source
@@ -87,7 +87,7 @@ Scryfall (20, Magic gap-fill) → terms-gated stubs (30) → web search (90).
   - Access help: https://scryfall.com/docs/faqs/i-m-having-trouble-accessing-the-scryfall-api-or-i-m-blocked-17
     — identifying `User-Agent` required (generic library defaults flagged),
     `Accept` header required, HTTPS + TLS 1.2+. We send
-    `CardFlowSyncOS/0.5.22 (Grand Rapids Fun Co.; catalog lookup)` and
+    `CardFlowSyncOS/0.5.23 (Grand Rapids Fun Co.; catalog lookup)` and
     `Accept: application/json;q=0.9,*/*;q=0.8`.
   - Terms of Service: https://scryfall.com/docs/terms — data is for building
     Magic software/research/community content; do not simply repackage,
@@ -140,7 +140,7 @@ Scryfall (20, Magic gap-fill) → terms-gated stubs (30) → web search (90).
     100ms sleep between requests or IP throttled 10 minutes; more than
     10,000 requests/24h may be banned; price archives have extra
     restrictions (we don't use archives). We send
-    `CardFlowSyncOS/0.5.22 (Grand Rapids Fun Co.; pricing lookup)`,
+    `CardFlowSyncOS/0.5.23 (Grand Rapids Fun Co.; pricing lookup)`,
     enforce 100ms gap, cache feed files locally 24h, stop on 403/429.
   - FAQ: https://tcgcsv.com/faq — "How do I get permission to use
     TCGCSV? You don't. Permission is implicit." No attribution rules

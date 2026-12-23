@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.22 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.23 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -21,7 +21,7 @@ import cardflow_live
 import dashboard_auth
 import updater
 
-VERSION = "0.5.22 Alpha"
+VERSION = "0.5.23 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -808,11 +808,14 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
 <body><div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><img src="__LOGO__" alt="CardFlow" style="height:64px;width:auto"><h1 style="margin:0">Sync OS</h1></div><p>V__VERSION__ Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
-<div class=card id=auth_box style="display:none"><h3>Open Sync OS from START</h3>
-<p>This dashboard needs its private link so other websites cannot control Sync OS.
-Close this tab and double-click <b>START-CARDFLOW-SYNC-OS.bat</b> - it opens the
-dashboard the right way, nothing to type. (Or paste the token from
-<b>sync_os_dashboard_token.txt</b> in the Sync OS folder:)</p>
+<div class=card id=auth_box style="display:none"><h3>This tab needs the private dashboard link</h3>
+<p>Sync OS itself is still running - this old tab just does not have the private
+link yet, so other websites cannot control Sync OS. <b>Update now did not remove
+the START file</b> - it is still in the Sync OS folder on this computer. Press the
+<b>Windows key</b>, type <b>START-CARDFLOW-SYNC-OS.bat</b>, and click the result -
+it opens the dashboard the right way, nothing to type. From now on, Update now
+reopens the private link by itself and this browser remembers it. (Or paste the
+token from <b>sync_os_dashboard_token.txt</b> in that same folder:)</p>
 <p><input id=auth_token size=48 placeholder="Paste dashboard token"> <button onclick="saveToken()">Use token</button></p></div>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
@@ -846,19 +849,25 @@ __GAME_ROWS__
 <div class=card><h3>Recent jobs</h3><table><thead><tr><th>Card</th><th>Status</th><th>Result</th></tr></thead>
 <tbody id=jobs></tbody></table></div>
 <script>
-// V0.5.22 dashboard token: START opens us as /#token=... (the part
-// after # never leaves this browser). Keep it in this tab's session,
+// V0.5.23 dashboard token: START and the updater restart open us with
+// the token in the #fragment (never sent to a server). Keep it in this
+// browser profile (localStorage, so bookmarks/new tabs after an update
+// still work - session-only storage stranded the old tab in V0.5.22),
 // strip it from the address bar, send it as a header on every call.
-let TOK=sessionStorage.getItem('sync_os_token')||'';
+function storeToken(t){TOK=t||'';try{localStorage.setItem('sync_os_token',TOK)}catch(e){}
+ try{sessionStorage.setItem('sync_os_token',TOK)}catch(e){}}
+let TOK='';try{TOK=localStorage.getItem('sync_os_token')||''}catch(e){}
+if(!TOK){try{TOK=sessionStorage.getItem('sync_os_token')||''}catch(e){}}
 let _m=location.hash.match(/token=([^&]+)/);
-if(_m){TOK=decodeURIComponent(_m[1]);sessionStorage.setItem('sync_os_token',TOK);history.replaceState(null,'',location.pathname)}
+if(_m){storeToken(decodeURIComponent(_m[1]));history.replaceState(null,'',location.pathname)}
+else if(TOK){storeToken(TOK)}
 const _fetch=window.fetch.bind(window);
 window.fetch=async(u,o={})=>{o.headers={...(o.headers||{}),'X-Sync-OS-Token':TOK};
  let r=await _fetch(u,o);
  if(r.status===401){document.getElementById('auth_box').style.display='block'}
  return r};
-function saveToken(){TOK=document.getElementById('auth_token').value.trim();
- sessionStorage.setItem('sync_os_token',TOK);location.reload()}
+function saveToken(){storeToken(document.getElementById('auth_token').value.trim());
+ location.reload()}
 async function downloadLog(){let r=await fetch('/api/log/download');
  if(!r.ok){document.getElementById('auth_box').style.display='block';return}
  let b=await r.blob();let a=document.createElement('a');
@@ -893,10 +902,18 @@ async function checkUpdate(){upd_status.textContent='Checking GitHub…';try{let
 if(d.error){upd_status.textContent='Check failed: '+d.error;return}
 upd_status.textContent=d.update_available?('Update available: V'+d.latest+' Alpha'):'You are up to date (latest V'+d.latest+').';
 upd_btn.disabled=!d.update_available}catch(e){upd_status.textContent='Check failed - are you online?'}}
-async function applyUpdate(){if(!confirm('Download and install the update? Sync OS will restart by itself. Your pairing and data stay.'))return;
-upd_btn.disabled=true;upd_status.textContent='Downloading and installing… dashboard will restart, give it a few seconds then refresh.';
+async function waitForUpdate(version){for(let i=0;i<60;i++){
+ await new Promise(r=>setTimeout(r,1000));
+ try{let h=await (await _fetch('/api/health')).json();
+  if(h.ok&&(!version||String(h.version).startsWith(version))){location.reload();return}}catch(e){}}
+ upd_status.textContent='Update installed, but this tab could not reconnect. The private dashboard should have reopened by itself - if not, press the Windows key, type START-CARDFLOW-SYNC-OS.bat, and click the result.'}
+async function applyUpdate(){if(!confirm('Download and install the update? Sync OS will restart and reopen the dashboard by itself. Your pairing and data stay.'))return;
+upd_btn.disabled=true;upd_status.textContent='Downloading and installing… Sync OS will restart and reopen the private dashboard by itself.';
 try{let d=await (await fetch('/api/update/apply',{method:'POST'})).json();
-upd_status.textContent=d.error?('Update failed, nothing changed: '+d.error):('Updated to V'+d.version+' - restarting… refresh in a few seconds.')}catch(e){upd_status.textContent='Restarting… refresh in a few seconds.'}}
+if(d.error){upd_status.textContent='Update failed, nothing changed: '+d.error;upd_btn.disabled=false;return}
+if(d.dashboard_token)storeToken(d.dashboard_token);
+upd_status.textContent='Updated to V'+d.version+' - restarting… the private dashboard will reopen by itself and this tab will refresh.';
+waitForUpdate(d.version)}catch(e){upd_status.textContent='Restarting… the private dashboard will reopen by itself.';waitForUpdate('')}}
 checkUpdate();
 load();setInterval(load,2000)</script></body></html>"""
 # Dashboard game rows come from the one scope list (cardflow_live.GAMES).
@@ -999,8 +1016,15 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": str(e)})
             if not result.get("applied"):
                 return self.send_json({"error": "Already up to date."})
+            # Authenticated dashboard only (gate above): hand this tab
+            # the token to remember before the restart, so it can
+            # never be stranded on the token prompt after Update now.
+            result = {**result, "dashboard_token": dash_token()}
             self.send_json(result)
-            threading.Thread(target=lambda: (time.sleep(1), updater.restart()), daemon=True).start()
+            threading.Thread(
+                target=lambda: (time.sleep(1),
+                                updater.restart(port=PORT)),
+                daemon=True).start()
             return
         elif p == "/api/demo":
             out = [submit({"game": "Pokemon", "name": "Pikachu", "set_code": "SVI", "number": "049/198", "finish": "Normal", "condition": "Near Mint"}, 1),

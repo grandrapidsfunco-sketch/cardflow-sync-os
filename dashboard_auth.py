@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local dashboard protection for CardFlow Sync OS (V0.5.22).
+"""Local dashboard protection for CardFlow Sync OS (V0.5.23).
 
 The dashboard binds to 127.0.0.1 only, but any website Dustin visits
 could otherwise POST to http://localhost:8765 (CSRF / DNS rebinding)
@@ -8,16 +8,19 @@ and pause Sync OS, add jobs, or trigger an update. So:
 - A random dashboard token lives in sync_os_dashboard_token.txt next
   to the app (created once, owner-only where the OS supports it,
   preserved across updates, gitignored - never share/commit it).
-- START-CARDFLOW-SYNC-OS.bat opens the dashboard as
-  http://127.0.0.1:8765/#token=<token>. The part after # (the
-  fragment) is never sent to any server; the page reads it, keeps it
-  in that tab's session storage, strips it from the address bar, and
-  sends it as an X-Sync-OS-Token header on every dashboard request.
-  Dustin types nothing.
+- START-CARDFLOW-SYNC-OS.bat and the updater's restart helper open
+  the dashboard as http://127.0.0.1:8765/#token=<token>. The part
+  after # (the fragment) is never sent to any server; the page reads
+  it, keeps it in this browser profile's local storage, strips it
+  from the address bar, and sends it as an X-Sync-OS-Token header on
+  every dashboard request. Dustin types nothing, and an Update-now
+  restart reopens the private link by itself instead of stranding
+  the old tab on a token prompt (the V0.5.22 lockout).
 - Opening plain http://localhost:8765 from a bookmark still loads the
-  page shell (which contains no data), but every /api/ call needs the
-  token; the page then explains in plain words to reopen from START,
-  or paste the token from the token file.
+  page shell (which contains no data). Once this browser has opened
+  the private link once it remembers the token; otherwise every
+  /api/ call needs it and the page explains in plain words how to
+  find START with Windows search, or paste the token file's token.
 - Host and Origin headers are checked too (DNS-rebinding / CSRF):
   Host must be a loopback name for this port, and a browser Origin,
   when present, must be this dashboard's own loopback origin.
@@ -25,8 +28,9 @@ and pause Sync OS, add jobs, or trigger an update. So:
 import hmac
 import os
 import secrets
+import urllib.parse
 
-VERSION = "0.5.22"
+VERSION = "0.5.23"
 TOKEN_FILE = "sync_os_dashboard_token.txt"
 TOKEN_HEADER = "X-Sync-OS-Token"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -97,3 +101,12 @@ def origin_ok(origin_header, port):
         return True
     return origin in {f"http://{h}:{port}" for h in LOOPBACK_HOSTS} | {
         "http://[::1]:%d" % port}
+
+
+def dashboard_url(port, base=None):
+    """Private dashboard link for START / the updater restart helper.
+
+    The token rides only in the #fragment (never sent to a server,
+    never put in a process argument or log line by callers)."""
+    token = urllib.parse.quote(ensure_token(base), safe="")
+    return f"http://127.0.0.1:{int(port)}/#token={token}"

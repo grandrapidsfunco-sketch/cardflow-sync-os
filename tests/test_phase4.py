@@ -91,6 +91,6 @@ sync_os.DB_PATH = os.environ["SYNC_OS_DB"]
 out = sync_os.lookup({**BOLT, "condition": "Heavily Played"})
 assert out["pricing"]["manual_review"] and not out["pricing"]["found"], out
 assert "Market $" in sync_os.PAGE and "manual review" in sync_os.PAGE
-assert sync_os.VERSION == "0.5.22 Alpha"
+assert sync_os.VERSION == "0.5.23 Alpha"
 
 print("ALL PASS phase4")

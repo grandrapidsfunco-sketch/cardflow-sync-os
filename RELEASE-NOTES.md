@@ -1,3 +1,23 @@
+# V0.5.23 Alpha — Update-now dashboard lockout fix (2026-12-22)
+
+- **No more token lockout after Update now:** the restart helper now
+  relaunches Sync OS and reopens the dashboard with its private link
+  by itself once the new version answers. The already-open tab also
+  remembers the token before restarting and refreshes itself when
+  the new version is up - no hunting for the START file.
+- **Browser remembers the private link** (local storage for this
+  browser profile), so bookmarks and new tabs keep working after an
+  update instead of asking for the token again.
+- **Plain recovery words if a tab ever asks:** Update now did not
+  remove the START file; press the Windows key, type
+  START-CARDFLOW-SYNC-OS.bat, and click the result.
+- Pairing, database, logs, catalog cache, and the dashboard token
+  file are still kept across the update; nothing about jobs/pricing
+  changes in this version.
+- Get it the normal way: dashboard Update card -> Check for update -> Update now.
+  (If the V0.5.22 tab is already locked, open START once via Windows
+  search as above, then update - this version prevents a repeat.)
+
 # V0.5.22 Alpha — Security audit fixes (2026-12-22)
 
 - **Dashboard locked to you:** the local dashboard now needs its private
