@@ -1,3 +1,9 @@
+# V0.5.20 Alpha — Catalog Refresh now button (2026-12-22)
+
+- **Refresh now** button next to the Catalog data title: forces a fresh catalog count from CardFlow right away (bypasses the 15-minute stats cache) so the vs-yesterday comparison updates immediately instead of waiting for the daily refresh.
+- Needs CardFlow V0.12.434 on the server for the forced recount; older server still returns cached stats.
+- Get it the normal way: dashboard Update card -> Check for update -> Update now.
+
 # V0.5.19 Alpha — Downloadable complete activity log (2026-12-22)
 
 - Dashboard top now shows the original CardFlow logo with Sync OS text beside it.

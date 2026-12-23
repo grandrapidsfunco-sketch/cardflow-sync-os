@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 import cardflow_live
 import updater
 
-VERSION = "0.5.19 Alpha"
+VERSION = "0.5.20 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -648,7 +648,7 @@ def _load_catalog():
             d=json.load(f)
         return d if d and d.get("games") else None
     except Exception:return None
-def catalog_stats():
+def catalog_stats(force=False):
     """Catalog totals, fetched in the background so the dashboard
     never waits on CardFlow. Returns last good data, or a plain
     'counting' note while the first fetch runs. Retries every 15s
@@ -658,14 +658,15 @@ def catalog_stats():
         data=_load_catalog()
         if data:CATALOG_CACHE["data"]=data
     fresh=data and data.get("games") and now-CATALOG_CACHE["at"]<60
-    if fresh or CATALOG_CACHE["running"]:return data
-    if data and now-CATALOG_CACHE["at"]<15:return data
+    if CATALOG_CACHE["running"]:return data
+    if not force and fresh:return data
+    if not force and data and now-CATALOG_CACHE["at"]<15:return data
     CATALOG_CACHE["running"]=True
     def fetch():
         try:
             cfg=load_config();server=cfg.get("server_url");token=cfg.get("device_token") or cfg.get("token","")
             if server and token and "cardflow-beta" in str(server):
-                got=_request(server,"/api/sync-os/stats",token,"POST",{},timeout=30)
+                got=_request(server,"/api/sync-os/stats",token,"POST",{"force":bool(force)},timeout=30)
                 if got and got.get("games"):
                     merged=_merge_catalog(CATALOG_CACHE["data"],got)
                     CATALOG_CACHE.update(at=time.time(),data=merged);_save_catalog(merged);return
@@ -731,7 +732,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1p
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
 <div class=card><h3>Update</h3>
 <p><small>Checks GitHub for a newer Sync OS. Updating downloads it, backs up this version first, keeps your pairing and card data, and restarts by itself. No more manual ZIP downloads.</small></p>
-<p>You're on <b>V0.5.19 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
+<p>You're on <b>V0.5.20 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
 <button onclick="checkUpdate()">Check for update</button>
 <button class=alt id=upd_btn onclick="applyUpdate()" disabled>Update now</button></div>
 <div class=card><h3>Jobs</h3>
@@ -745,7 +746,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1p
 <div class=tile><div class=n id=uptime>–</div><div class=l>Running (minutes)</div></div>
 </div></div>
 <div class=card><div id=conn>Checking connection…</div><small id=sync></small></div>
-<div class=card><h3>Catalog data (from CardFlow)</h3><div id=catalog>Loading catalog…</div></div>
+<div class=card><h3 style="display:inline-block;margin-right:10px">Catalog data (from CardFlow)</h3><button class=alt id=catalog_refresh onclick="refreshCatalog()">Refresh now</button> <small id=catalog_status></small><div id=catalog>Loading catalog…</div></div>
 <div class=card><h3>Activity</h3>
 <p><small>This screen shows the latest 20 lines. Every activity line is saved on this computer, and updating Sync OS keeps the saved log. Download the complete history as one text file:</small></p>
 <p><a href="/api/log/download" download><button class=alt type=button>Download complete activity log</button></a></p>
@@ -782,6 +783,7 @@ catalog.innerHTML='<p>Jobs on CardFlow: <b>'+cat.jobs_pending+'</b> waiting · <
 else if(!catalog.querySelector('table'))catalog.textContent=(cat&&cat.message)?cat.message:'Catalog data not available yet (connect to live CardFlow first).';
 log.innerHTML=d.log.map(l=>'<div><small>'+new Date(l.ts*1000).toLocaleTimeString()+'</small> '+esc(l.msg)+'</div>').join('')}
 
+async function refreshCatalog(){catalog_refresh.disabled=true;catalog_status.textContent='Refreshing catalog stats…';try{await fetch('/api/catalog/refresh',{method:'POST'});await load();catalog_status.textContent='Refreshed '+new Date().toLocaleTimeString()+' - comparing vs yesterday.'}catch(e){catalog_status.textContent='Refresh failed - try again.'}catalog_refresh.disabled=false}
 async function checkUpdate(){upd_status.textContent='Checking GitHub…';try{let d=await (await fetch('/api/update/check')).json();
 if(d.error){upd_status.textContent='Check failed: '+d.error;return}
 upd_status.textContent=d.update_available?('Update available: V'+d.latest+' Alpha'):'You are up to date (latest V'+d.latest+').';
@@ -846,6 +848,8 @@ class H(BaseHTTPRequestHandler):
             c.commit(); c.close()
         elif p == "/api/jobs":
             return self.send_json(submit(data.get("payload", data), int(data.get("priority", 2))))
+        elif p == "/api/catalog/refresh":
+            catalog_stats(force=True);return self.send_json({"ok":True,"refreshing":True})
         elif p == "/api/update/apply":
             try:
                 result = updater.download_and_apply()
