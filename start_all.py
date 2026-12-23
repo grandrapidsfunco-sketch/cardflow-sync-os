@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-click start for CardFlow Sync OS V0.5.1 - LIVE CardFlow by default.
+"""One-click start for CardFlow Sync OS V0.5.22 - LIVE CardFlow by default.
 
 Double-click START-CARDFLOW-SYNC-OS.bat (Windows) or run: python start_all.py
 
@@ -20,6 +20,9 @@ That is the old Phase 2 flow: local test key file + test server + register.
 import argparse, json, os, secrets, subprocess, sys, time, urllib.error, urllib.request, webbrowser
 
 import cardflow_live
+import dashboard_auth
+
+VERSION = "0.5.22"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 KEY_PATH = os.environ.get("SYNC_OS_LOCAL_TEST_KEY_FILE",
@@ -222,6 +225,14 @@ def ensure_live_paired(name="Dustin-PC", code=None, input_fn=input,
     """Reuse the saved live pairing, or pair once with a typed code.
     Returns live config dict. Raises StartError in plain words."""
     server_url = (server_url or LIVE_URL).rstrip("/")
+    if not cardflow_live.is_allowed_live_url(server_url):
+        raise StartError(
+            "Sync OS will only pair with the real CardFlow address "
+            "(https://cardflow-beta-production.up.railway.app). The "
+            f"configured address ({server_url}) is not that, so no "
+            "pairing code or token was sent. Remove any "
+            "SYNC_OS_LIVE_URL / --server-url override and "
+            "double-click START again.")
     config_path = config_path or LIVE_CONFIG_PATH
     cfg = cardflow_live.load_config_file(config_path)
     if cardflow_live.is_live_config(cfg):
@@ -321,7 +332,7 @@ def main():
             ensure_registered(key, args.name)
             ensure_sync_os(CONFIG_PATH, mode="test")
         else:
-            print("CardFlow Sync OS V0.5.1 - live CardFlow")
+            print(f"CardFlow Sync OS V{VERSION} - live CardFlow")
             print("TCG (TCGCSV feed) is primary for identity + price; "
                   "other sources are gap-fill only.")
             print()
@@ -335,12 +346,16 @@ def main():
         print(e)
         return 1
     print()
-    print(f"Dashboard: {DASH_URL}")
+    print(f"Dashboard: {DASH_URL} (opening with its private link - "
+          "that link is what stops other websites controlling Sync OS; "
+          "always open it from this START file, not an old bookmark)")
     print("Sync OS keeps running in the background (minimized) and polls "
           + ("the test server." if test_mode else "live CardFlow."))
     print("You can close this window.")
     if not args.no_browser:
-        webbrowser.open(DASH_URL)
+        # Token rides in the #fragment: browsers never send it to a
+        # server, and the page strips it from the address bar.
+        webbrowser.open(DASH_URL + "/#token=" + dashboard_auth.ensure_token(BASE))
     return 0
 
 

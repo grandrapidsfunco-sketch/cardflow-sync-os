@@ -7,11 +7,11 @@ sync_os.CATALOG_FILE="/tmp/sync-os-catalog-cache-test.json"
 try: os.remove(sync_os.CATALOG_FILE)
 except Exception: pass
 
-assert sync_os.VERSION == "0.5.19 Alpha"
+assert sync_os.VERSION == "0.5.22 Alpha"
 sync_os.load_config = lambda: {"server_url": "https://cardflow-beta-production.up.railway.app",
                                "device_token": "test-token"}
 calls = []
-def slow_request(server, path, token, method, body, timeout=30):
+def slow_request(server, path, token, method, body, timeout=30, **k):
     calls.append(path); time.sleep(2)
     return {"games": [{"game": "Pokemon", "cards": 1}], "overall": {"cards": 1}}
 sync_os._request = slow_request

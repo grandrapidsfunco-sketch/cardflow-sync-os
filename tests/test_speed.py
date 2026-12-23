@@ -5,10 +5,10 @@ os.environ["SYNC_OS_DB"] = tempfile.mktemp(suffix=".db")
 import sync_os
 
 calls = []
-def fake_request(server, path, token, method="GET", data=None, timeout=30):
+def fake_request(server, path, token, method="GET", data=None, timeout=30, **k):
     calls.append((path, data))
     if path.endswith("/poll"):
-        assert data == {"limit": 100, "cards": 1000}, data
+        assert data == {"limit": 100, "cards": 2000}, data
         return {"jobs": [{"id": f"job-{i}", "priority": 3,
                           "payload": {"game": "Magic", "name": f"Card {i}"}}
                          for i in range(100)]}

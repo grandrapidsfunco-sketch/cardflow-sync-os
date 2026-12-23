@@ -1,4 +1,4 @@
-# CardFlow Sync OS — V0.5.13 Alpha (live CardFlow)
+# CardFlow Sync OS — V0.5.22 Alpha (live CardFlow)
 
 **Live connection:** Sync OS pairs once with live CardFlow
 (`https://cardflow-beta-production.up.railway.app/api/sync-os/*`, server
@@ -44,7 +44,9 @@ references only, never downloaded.
    If it says the Sync OS tables are not set up yet (503), the server side
    is not ready — wait for Steve, then double-click START again; no code
    is used up.
-5. Dashboard opens at http://localhost:8765 and should say
+5. Dashboard opens (START opens it with its private link so other
+   websites cannot control Sync OS - always open it from START,
+   not an old bookmark) and should say
    **Connected to live CardFlow**. Sync OS keeps polling in the background.
 
 Later runs need **no typing** — the pairing is saved in
@@ -61,8 +63,18 @@ Close live Sync OS windows first — it refuses to mix modes and says so.
 ## Security shape
 - Pairing code is one-time, shown in CardFlow More/Admin, typed once here.
 - Device token: random, saved only in the gitignored local config,
-  sent as `Authorization: Bearer …` over HTTPS, limited to
+  sent as `Authorization: Bearer …` ONLY to the exact CardFlow HTTPS
+  host (cardflow-beta-production.up.railway.app; any other configured
+  address is refused before sending, redirects refused), limited to
   heartbeat / poll / result, revocable server-side per device.
+- Dashboard (127.0.0.1 only): every API call needs the random token in
+  `sync_os_dashboard_token.txt` (gitignored, kept across updates).
+  START opens the page with the token in the URL `#fragment` (never
+  sent to a server, stripped from the address bar); Host/Origin are
+  checked too, so visited websites cannot pause/update Sync OS.
+- Updates: ZIP must be a strictly newer version than installed (no
+  downgrade), match the checked version, and pass size/path caps;
+  one update at a time.
 - Live results never contain simulated demo data.
 
 ## Tests

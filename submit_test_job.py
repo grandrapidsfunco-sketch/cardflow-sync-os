@@ -5,6 +5,10 @@ Admin key from env, local_test_key.txt (one-click start), or hidden prompt.
 """
 import getpass, json, os, sys, urllib.request
 server = os.environ.get("SYNC_OS_TEST_SERVER", "http://localhost:8766")
+import cardflow_live
+if not cardflow_live.is_loopback_url(server):
+    raise SystemExit("Refusing: the test admin key only goes to a "
+                     f"loopback test server (got {server}).")
 game, name, number, set_code, finish = (sys.argv[1:6] + ["Pokemon", "Pikachu", "049/198", "", "nonfoil"])[:5]
 key = os.environ.get("SYNC_OS_TEST_ADMIN_KEY")
 if not key:

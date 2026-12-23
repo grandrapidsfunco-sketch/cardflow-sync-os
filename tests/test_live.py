@@ -11,6 +11,7 @@ tmp = tempfile.mkdtemp()
 os.environ["SYNC_OS_DB"] = os.path.join(tmp, "sync_os.db")
 os.environ["SYNC_OS_LIVE_CONFIG"] = os.path.join(tmp, "sync_os_live_config.json")
 import cardflow_live, pricing, start_all, sync_os
+cardflow_live.ALLOWED_LIVE_HOSTS.add("127.0.0.1")  # mock server only
 sync_os.DB_PATH = os.environ["SYNC_OS_DB"]
 
 # --- mock live CardFlow (contract from cardflow-beta V0.12.386) ---
@@ -186,7 +187,7 @@ prods = [{"name": "Dark Magician", "extendedData": [{"name": "Number", "value": 
 assert len(pricing._exact_products(prods, "Dark Magician", "CT13-EN003", "yu-gi-oh")) == 1
 assert len(pricing._exact_products(prods, "Dark Magician", "CT13-EN003", "magic")) == 1
 assert pricing._exact_products(prods, "Wrong Name", "CT13-EN003", "yu-gi-oh") == []
-assert sync_os.VERSION == "0.5.19 Alpha"
+assert sync_os.VERSION == "0.5.22 Alpha"
 
 # 9. Live config gitignored; test mode still available
 gi = open(os.path.join(BASE, ".gitignore")).read()

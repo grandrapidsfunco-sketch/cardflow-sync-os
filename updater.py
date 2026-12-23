@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""One-click self-update for CardFlow Sync OS (V0.5.19).
+"""One-click self-update for CardFlow Sync OS (V0.5.22).
 
 Dashboard "Update" card -> Check for update -> Update now.
 Downloads the GitHub main ZIP, backs up current code, replaces code files
 only, preserves pairing config/token, database, cache and logs, then
 restarts. If anything fails after replacing starts, the backup is restored.
 Stdlib only. Never touches preserved files.
+
+V0.5.22 audit fixes: the ZIP must be a strictly NEWER version than the
+installed one (never a downgrade, never the same), must match the
+version the check just showed, download/ZIP/entry sizes are capped,
+paths/duplicates/symlinks are validated before anything is touched,
+and only one update can run at a time (single-flight).
 """
-import io, os, re, shutil, subprocess, sys, time, urllib.request, zipfile
+import io, os, re, shutil, stat, subprocess, sys, threading, time
+import urllib.error, urllib.parse, urllib.request, zipfile
 
 REPO = "grandrapidsfunco-sketch/cardflow-sync-os"
 RAW_VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/main/sync_os.py"
@@ -16,7 +23,17 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 
 # Never overwritten/deleted by an update (pairing, data, local state).
 PRESERVE_NAMES = {"sync_os_live_config.json", "sync_os_config.json",
-                  "local_test_key.txt", "sync_os_catalog_cache.json"}
+                  "local_test_key.txt", "sync_os_catalog_cache.json",
+                  "sync_os_dashboard_token.txt"}
+# Size caps (real ZIP is ~0.25 MB; these are generous but finite).
+MAX_ZIP_BYTES = 25 * 1024 * 1024        # downloaded ZIP
+MAX_VERSION_FILE_BYTES = 2 * 1024 * 1024  # raw sync_os.py version check
+MAX_ZIP_ENTRIES = 2000
+MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_ENTRY_BYTES = 16 * 1024 * 1024
+REQUIRED_FILES = ("sync_os.py", "cardflow_live.py", "dashboard_auth.py",
+                  "updater.py", "start_all.py")
+_UPDATE_LOCK = threading.Lock()  # single-flight: one update at a time
 PRESERVE_SUFFIXES = (".db", ".db-wal", ".db-shm", ".log")
 PRESERVE_DIRS = {"backups", "__pycache__", ".git"}
 
@@ -38,16 +55,48 @@ def current_version(base=BASE):
         return "0.0.0"
 
 
-def _fetch(url, timeout=30):
+_FETCH_HOSTS = {"github.com", "raw.githubusercontent.com",
+                "codeload.github.com"}
+
+
+class _GitHubRedirects(urllib.request.HTTPRedirectHandler):
+    # GitHub ZIP downloads redirect github.com -> codeload.github.com.
+    # Follow only HTTPS redirects inside GitHub's own hosts.
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urllib.parse.urlparse(newurl)
+        if u.scheme != "https" or (u.hostname or "") not in _FETCH_HOSTS:
+            raise urllib.error.HTTPError(newurl, code,
+                                         "redirect refused", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch(url, timeout=30, max_bytes=MAX_ZIP_BYTES):
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or (u.hostname or "") not in _FETCH_HOSTS:
+        raise ValueError(f"Refusing to download an update from {url!r}; "
+                         "updates only come from GitHub over HTTPS.")
     req = urllib.request.Request(url, headers={"User-Agent": "CardFlow-Sync-OS-Updater"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    opener = urllib.request.build_opener(_GitHubRedirects)
+    with opener.open(req, timeout=timeout) as r:
+        declared = r.headers.get("Content-Length")
+        if declared and int(declared) > max_bytes:
+            raise ValueError("Update download is too large "
+                             f"({int(declared)} bytes, limit {max_bytes}); "
+                             "nothing was changed.")
+        data = r.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError("Update download is too large "
+                         f"(over {max_bytes} bytes); nothing was changed.")
+    return data
 
 
-def check_latest(fetch=_fetch):
+def check_latest(fetch=_fetch, base=BASE):
     """Return {current, latest, update_available} or raise on network error."""
     try:
-        raw = fetch(RAW_VERSION_URL)
+        try:
+            raw = fetch(RAW_VERSION_URL, max_bytes=MAX_VERSION_FILE_BYTES)
+        except TypeError:
+            raw = fetch(RAW_VERSION_URL)
     except Exception as e:
         if "404" in str(e):
             raise ValueError("GitHub would not share the update (the code "
@@ -57,7 +106,7 @@ def check_latest(fetch=_fetch):
     latest = parse_version(raw.decode("utf-8", "replace"))
     if not latest:
         raise ValueError("Could not read the latest version from GitHub.")
-    cur = current_version()
+    cur = current_version(base)
     return {"current": cur, "latest": latest,
             "update_available": version_tuple(latest) > version_tuple(cur)}
 
@@ -107,19 +156,95 @@ def _restore(base, backup_path):
                 shutil.copyfileobj(src, out)
 
 
-def apply_zip(base, data):
-    """Replace code files from ZIP bytes. Returns {version, backup, files}.
-    Raises (after rollback) on any failure. Preserved files untouched."""
-    z = zipfile.ZipFile(io.BytesIO(data))
-    names = z.namelist()
-    root = _zip_root(names)
-    # Validate before touching anything: version readable + code compiles.
-    new_version = parse_version(z.read(root + "sync_os.py").decode("utf-8", "replace"))
+def _validate_zip(z, root, base, expected_version=None):
+    """All checks that must pass BEFORE backup/write. Returns version."""
+    infos = z.infolist()
+    if len(infos) > MAX_ZIP_ENTRIES:
+        raise ValueError(f"Update ZIP has too many files ({len(infos)}); "
+                         "nothing was changed.")
+    total = 0
+    seen = set()
+    for info in infos:
+        name = info.filename
+        if name in seen:
+            raise ValueError(f"Update ZIP lists {name} twice; "
+                             "nothing was changed.")
+        seen.add(name)
+        if info.file_size > MAX_ENTRY_BYTES:
+            raise ValueError(f"Update ZIP file {name} is too large "
+                             f"({info.file_size} bytes); nothing was changed.")
+        total += info.file_size
+        if total > MAX_UNCOMPRESSED_BYTES:
+            raise ValueError("Update ZIP unpacks too large "
+                             f"(over {MAX_UNCOMPRESSED_BYTES} bytes); "
+                             "nothing was changed.")
+        mode = (info.external_attr >> 16) & 0xFFFF
+        if mode and stat.S_ISLNK(mode):
+            raise ValueError(f"Update ZIP contains a link ({name}); "
+                             "nothing was changed.")
+        if not name.startswith(root) or name.endswith("/"):
+            continue
+        rel = name[len(root):]
+        parts = rel.replace("\\", "/").split("/")
+        if (not rel or rel.startswith("/") or ".." in parts
+                or re.match(r"^[A-Za-z]:", rel)):
+            raise ValueError(f"Unsafe path in ZIP: {rel}; "
+                             "nothing was changed.")
+        target = os.path.normpath(os.path.join(base, rel))
+        if not target.startswith(os.path.normpath(base) + os.sep):
+            raise ValueError(f"Unsafe path in ZIP: {rel}; "
+                             "nothing was changed.")
+    names = {i.filename for i in infos}
+    for req in REQUIRED_FILES:
+        if root + req not in names:
+            raise ValueError(f"Update ZIP is missing {req}; "
+                             "nothing was changed.")
+    new_version = parse_version(
+        z.read(root + "sync_os.py").decode("utf-8", "replace"))
     if not new_version:
-        raise ValueError("Downloaded version could not be read; nothing changed.")
+        raise ValueError("Downloaded version could not be read; "
+                         "nothing changed.")
+    cur = current_version(base)
+    if version_tuple(new_version) <= version_tuple(cur):
+        raise ValueError(
+            f"Refusing to install V{new_version} over V{cur}: updates "
+            "must be newer, never the same or a downgrade. "
+            "Nothing was changed.")
+    if expected_version and version_tuple(new_version) != version_tuple(expected_version):
+        raise ValueError(
+            f"GitHub changed while updating (checked V{expected_version}, "
+            f"downloaded V{new_version}). Nothing was changed; "
+            "check for update again.")
     for name in names:
         if name.endswith(".py") and name.startswith(root):
             compile(z.read(name).decode("utf-8", "replace"), name, "exec")
+    return new_version
+
+
+def apply_zip(base, data, expected_version=None):
+    """Replace code files from ZIP bytes. Returns {version, backup, files}.
+    Raises (after rollback) on any failure. Preserved files untouched.
+    Single-flight: a second concurrent update is refused plainly."""
+    if len(data) > MAX_ZIP_BYTES:
+        raise ValueError("Update ZIP is too large "
+                         f"({len(data)} bytes, limit {MAX_ZIP_BYTES}); "
+                         "nothing was changed.")
+    if not _UPDATE_LOCK.acquire(blocking=False):
+        raise ValueError("An update is already running - wait for it to "
+                         "finish and restart. Nothing else was changed.")
+    try:
+        return _apply_zip_locked(base, data, expected_version)
+    finally:
+        _UPDATE_LOCK.release()
+
+
+def _apply_zip_locked(base, data, expected_version=None):
+    z = zipfile.ZipFile(io.BytesIO(data))
+    names = z.namelist()
+    root = _zip_root(names)
+    # Validate before touching anything: newer version, caps, safe
+    # paths, required files, code compiles.
+    new_version = _validate_zip(z, root, base, expected_version)
     backup = _backup(base)
     written = 0
     try:
@@ -129,19 +254,16 @@ def apply_zip(base, data):
             rel = name[len(root):]
             if not rel or _is_preserved(rel):
                 continue
-            # Zip-slip guard.
             target = os.path.normpath(os.path.join(base, rel))
-            if not target.startswith(os.path.normpath(base) + os.sep):
-                raise ValueError(f"Unsafe path in ZIP: {rel}")
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with z.open(name) as src, open(target, "wb") as out:
-                shutil.copyfileobj(src, out)
+                shutil.copyfileobj(src, out, length=1024 * 256)
             written += 1
         # Post-check: installed code compiles.
-        for fn in ("sync_os.py", "cardflow_live.py", "updater.py"):
-            p = os.path.join(base, fn)
-            if os.path.exists(p):
-                compile(open(p, encoding="utf-8").read(), fn, "exec")
+        for fn in REQUIRED_FILES:
+            if fn.endswith(".py"):
+                compile(open(os.path.join(base, fn), encoding="utf-8").read(),
+                        fn, "exec")
     except Exception:
         _restore(base, backup)
         raise
@@ -149,10 +271,15 @@ def apply_zip(base, data):
 
 
 def download_and_apply(base=BASE, fetch=_fetch):
-    info = check_latest(fetch)
+    info = check_latest(fetch, base=base)
     if not info["update_available"]:
         return {**info, "applied": False}
-    result = apply_zip(base, fetch(ZIP_URL, timeout=120))
+    try:
+        data = fetch(ZIP_URL, timeout=120, max_bytes=MAX_ZIP_BYTES)
+    except TypeError:
+        data = fetch(ZIP_URL, timeout=120)
+    # Install exactly the version the check showed, and only if newer.
+    result = apply_zip(base, data, expected_version=info["latest"])
     return {**info, **result, "applied": True}
 
 

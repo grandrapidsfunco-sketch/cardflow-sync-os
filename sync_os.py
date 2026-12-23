@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CardFlow Sync OS V0.5.19 Alpha - live CardFlow connection.
+"""CardFlow Sync OS V0.5.22 Alpha - live CardFlow connection.
 
 Local dashboard + SQLite job queue PLUS a device client. Default mode is
 LIVE: pair once with a code from CardFlow More/Admin settings (start_all.py
@@ -18,9 +18,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 import cardflow_live
+import dashboard_auth
 import updater
 
-VERSION = "0.5.21 Alpha"
+VERSION = "0.5.22 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))
@@ -55,7 +56,7 @@ def load_config():
     if not cfg["device_token"]:
         cfg["device_token"] = cfg.get("token", "")  # live pair response name
     cfg["mode"] = os.environ.get("SYNC_OS_MODE", cfg.get("mode", "")) or (
-        "live" if "cardflow-beta" in str(cfg["server_url"]) else
+        "live" if cardflow_live.is_allowed_live_url(cfg["server_url"]) else
         "test" if cfg["server_url"] else "")
     cfg["owner"] = cfg.get("owner", "")
     return cfg
@@ -269,6 +270,13 @@ def lookup(payload, allow_simulated=True):
         result = {**result, "pricing": price}
         if price.get("found"):
             result["market_price"] = price["market_price"]
+            # V0.5.22: stale flag + original price date ride at top
+            # level too, so they cannot be lost behind a fresh
+            # identity collected_at.
+            result["price_stale"] = bool(price.get("stale"))
+            result["price_collected_at"] = price.get("price_collected_at")
+            result["price_collected_date"] = price.get("price_collected_date")
+            result["price_age"] = price.get("price_age")
         return result
     k = (str(payload.get("game", "")).lower(), str(payload.get("name", "")).lower(),
          str(payload.get("number", "")))
@@ -281,6 +289,10 @@ def lookup(payload, allow_simulated=True):
                 "collected_at": time.time(), "pricing": price}
         if price.get("found"):  # real price replaces simulated demo price
             out["market_price"] = price["market_price"]
+            out["price_stale"] = bool(price.get("stale"))
+            out["price_collected_at"] = price.get("price_collected_at")
+            out["price_collected_date"] = price.get("price_collected_date")
+            out["price_age"] = price.get("price_age")
         else:
             out.pop("market_price", None)
         return out
@@ -327,16 +339,35 @@ def worker():
 
 
 # --- device client: live CardFlow (default) or isolated test server ---
-def _request(server, path, token, method="GET", data=None, timeout=30):
-    req = urllib.request.Request(server.rstrip("/") + path, method=method)
-    req.add_header("User-Agent", "CardFlowSyncOS/0.5.19 (Grand Rapids Fun Co.)")
+def _request(server, path, token, method="GET", data=None, timeout=30,
+             live=None):
+    """One API call. V0.5.22: a token is sent ONLY to the exact
+    CardFlow HTTPS host (live) or a loopback test server (test) -
+    never to any other configured address, and redirects (which
+    could carry the Authorization header elsewhere) are refused."""
+    if token:
+        if live is True and not cardflow_live.is_allowed_live_url(server):
+            raise ValueError("Refusing to send the device token anywhere "
+                             "except https://cardflow-beta-production."
+                             f"up.railway.app (got {server!r}). "
+                             "Nothing was sent.")
+        if live is False and not cardflow_live.is_loopback_url(server):
+            raise ValueError("Test-mode token only goes to a loopback "
+                             f"test server (got {server!r}). "
+                             "Nothing was sent.")
+        if live is None and not (cardflow_live.is_allowed_live_url(server)
+                                 or cardflow_live.is_loopback_url(server)):
+            raise ValueError(f"Refusing to send a token to {server!r}. "
+                             "Nothing was sent.")
+    req = urllib.request.Request(server.rstrip("/") + path, method=method,
+                                 data=(json.dumps(data).encode()
+                                       if data is not None else None))
+    req.add_header("User-Agent", f"CardFlowSyncOS/{VERSION.split()[0]} (Grand Rapids Fun Co.)")
     if token:
         req.add_header("Authorization", "Bearer " + token)
-    body = None
     if data is not None:
-        body = json.dumps(data).encode()
         req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, data=body, timeout=timeout) as r:
+    with cardflow_live.urlopen_no_redirect(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")
 
 
@@ -453,16 +484,16 @@ def _poll_live(cfg, server, token):
     back in ONE bulk request. Feed data is cached locally; any external
     fetch still goes through the 100ms-gap source locks."""
     from concurrent.futures import ThreadPoolExecutor
-    _request(server, "/api/sync-os/heartbeat", token, "POST", {})
+    _request(server, "/api/sync-os/heartbeat", token, "POST", {}, live=True)
     _pend=_pending_chunks()
     if _pend:  # resume unacked results first, no new claim yet
         for entry in list(_pend):
             _request(server, "/api/sync-os/result", token, "POST",
-                     {"results": entry["results"],"chunk_id":entry["chunk_id"]}, timeout=45)
+                     {"results": entry["results"],"chunk_id":entry["chunk_id"]}, timeout=45, live=True)
             _pend=[c for c in _pend if c.get("chunk_id")!=entry["chunk_id"]]
             _save_pending_chunks(_pend)
         log("info","Resent saved result chunk(s) after interruption - server dedupes by job")
-    got = _request(server, "/api/sync-os/poll", token, "POST", {"limit": CLAIM, "cards": CLAIM_CARDS})
+    got = _request(server, "/api/sync-os/poll", token, "POST", {"limit": CLAIM, "cards": CLAIM_CARDS}, live=True)
     queue = got.get("jobs") or ([got["job"]] if got.get("job") else [])
     seen, jobs = set(), []
     for job in queue[:CLAIM]:
@@ -498,12 +529,12 @@ def _poll_live(cfg, server, token):
             log("info",f"Sending results {ci+1}/{len(pending)} back to CardFlow ({_sets})")
             try:
                 _request(server, "/api/sync-os/result", token, "POST",
-                         {"results": chunk,"chunk_id":entry["chunk_id"]}, timeout=45)
+                         {"results": chunk,"chunk_id":entry["chunk_id"]}, timeout=45, live=True)
             except urllib.error.HTTPError as e:
                 if e.code not in (400, 404, 405):
                     raise
                 for r in chunk:  # older server without bulk: one by one
-                    _request(server, "/api/sync-os/result", token, "POST", r, timeout=60)
+                    _request(server, "/api/sync-os/result", token, "POST", r, timeout=60, live=True)
             pending=[c for c in pending if c.get("chunk_id")!=entry["chunk_id"]]
             _save_pending_chunks(pending)
         c = db()
@@ -525,13 +556,13 @@ def _poll_live(cfg, server, token):
 
 def _poll_test(cfg, server, token):
     """Isolated test server contract (unchanged Phase 2 endpoints)."""
-    _request(server, "/api/heartbeat", token, "POST", {})
-    got = _request(server, "/api/jobs/poll?limit=5", token)
+    _request(server, "/api/heartbeat", token, "POST", {}, live=False)
+    got = _request(server, "/api/jobs/poll?limit=5", token, live=False)
     handled = 0
     for job in got.get("jobs", []):
         local = submit(job["payload"], job.get("priority", 2), remote_id=job["id"])
         result = lookup(job["payload"])
-        _request(server, f"/api/jobs/{job['id']}/result", token, "POST", {"result": result})
+        _request(server, f"/api/jobs/{job['id']}/result", token, "POST", {"result": result}, live=False)
         _finish_local(local["id"], result)
         handled += 1
     CONN.update(status="Connected to isolated test server", mode="test",
@@ -555,7 +586,16 @@ def poll_once(cfg=None):
                           "START-CARDFLOW-SYNC-OS.bat and type the pairing "
                           "code from CardFlow More/Admin settings")
         return 0
-    mode = cfg.get("mode") or ("live" if "cardflow-beta" in server else "test")
+    mode = cfg.get("mode") or ("live" if cardflow_live.is_allowed_live_url(server) else "test")
+    if mode == "live" and not cardflow_live.is_allowed_live_url(server):
+        CONN["status"] = ("Not connecting: the saved server address is not "
+                          "the real CardFlow HTTPS address, so the device "
+                          "token was not sent. Re-pair from START.")
+        return 0
+    if mode != "live" and not cardflow_live.is_loopback_url(server):
+        CONN["status"] = ("Not connecting: test mode only talks to a "
+                          "loopback test server; token not sent.")
+        return 0
     if not _POLL_LOCK.acquire(blocking=False):
         return 0  # single-flight: never poll while results are sending
     try:
@@ -615,6 +655,12 @@ def client_loop(max_cycles=None):
 
 
 CATALOG_CACHE={"at":0,"data":None,"running":False}
+# V0.5.22: one lock owns every catalog fetch (forced + background).
+# Before, a bare "running" flag raced: force could clear the flag a
+# background fetch still owned, and two fetches could merge/save over
+# each other. Now: background fetch is non-blocking (dashboard never
+# waits), Refresh-now waits for the lock then does its own recount.
+_CATALOG_LOCK=threading.Lock()
 CATALOG_FILE=os.environ.get("SYNC_OS_CATALOG_CACHE",os.path.join(BASE,"sync_os_catalog_cache.json"))
 def _merge_catalog(old,new):
     """Never downgrade: blank/zero/partial refresh keeps last good."""
@@ -624,7 +670,7 @@ def _merge_catalog(old,new):
     for g in new["games"]:
         o=omap.get(g.get("game"))
         if o and (o.get("cards") or 0)>0 and ((g.get("cards") or 0)==0 or g["cards"]<o["cards"]*0.98):
-            games.append({**o,"stale":True})
+            games.append({**o,"stale":True,"stale_since":o.get("stale_since") or o.get("as_of") or o.get("checked_at")})
         else:games.append(g)
     out={**new,"games":games}
     if all((g.get("cards") or 0)>0 for g in games) and all(g.get("photos") is not None for g in games):
@@ -648,54 +694,66 @@ def _load_catalog():
             d=json.load(f)
         return d if d and d.get("games") else None
     except Exception:return None
+def _catalog_fetch_locked(force):
+    """Fetch+merge+save. Caller must hold _CATALOG_LOCK."""
+    data=CATALOG_CACHE["data"]
+    cfg=load_config();server=cfg.get("server_url");token=cfg.get("device_token") or cfg.get("token","")
+    if not (server and token and cardflow_live.is_allowed_live_url(server)):
+        return None
+    got=_request(server,"/api/sync-os/stats",token,"POST",{"force":bool(force)},
+                 timeout=120 if force else 30,live=True)
+    if got and got.get("games"):
+        merged=_merge_catalog(CATALOG_CACHE["data"],got)
+        merged["ok"]=True
+        if force:merged["forced"]=True
+        CATALOG_CACHE.update(at=time.time(),data=merged);_save_catalog(merged)
+        return merged
+    return got
+
 def catalog_stats(force=False):
     """Catalog totals, fetched in the background so the dashboard
     never waits on CardFlow. Returns last good data, or a plain
     'counting' note while the first fetch runs. Retries every 15s
-    until CardFlow answers, then refreshes every 60s."""
+    until CardFlow answers, then refreshes every 60s.
+    Refresh now (force) WAITS for any running fetch, then recounts
+    and returns the new numbers (V0.5.21 behavior, V0.5.22 lock)."""
     now=time.time();data=CATALOG_CACHE["data"]
     if not data:
         data=_load_catalog()
         if data:CATALOG_CACHE["data"]=data
-    fresh=data and data.get("games") and now-CATALOG_CACHE["at"]<60
     if force:
-        # V0.5.21: Refresh now WAITS for CardFlow's recount and returns
-        # the new numbers. Before, it started a background fetch and
-        # the page reloaded instantly with the old numbers.
-        for _ in range(300):
-            if not CATALOG_CACHE["running"]:break
-            time.sleep(0.2)
+        if not _CATALOG_LOCK.acquire(timeout=150):
+            return {"ok":False,"error":"a catalog refresh is already running - try again in a minute",
+                    "games":(data or {}).get("games") or []}
         CATALOG_CACHE["running"]=True
         try:
             cfg=load_config();server=cfg.get("server_url");token=cfg.get("device_token") or cfg.get("token","")
-            if not (server and token and "cardflow-beta" in str(server)):
+            if not (server and token and cardflow_live.is_allowed_live_url(server)):
                 return {"ok":False,"error":"not connected to CardFlow","games":(data or {}).get("games") or []}
-            got=_request(server,"/api/sync-os/stats",token,"POST",{"force":True},timeout=120)
+            got=_catalog_fetch_locked(force=True)
             if got and got.get("games"):
-                merged=_merge_catalog(CATALOG_CACHE["data"],got)
-                merged["ok"]=True;merged["forced"]=True
-                CATALOG_CACHE.update(at=time.time(),data=merged);_save_catalog(merged);return merged
+                return got
             return {"ok":False,"error":"CardFlow did not return catalog totals","games":(data or {}).get("games") or []}
         except Exception as e:
             return {"ok":False,"error":str(e)[:200],"games":(data or {}).get("games") or []}
         finally:
             CATALOG_CACHE["running"]=False
-    if CATALOG_CACHE["running"]:return data
-    if not force and fresh:return data
-    if not force and data and now-CATALOG_CACHE["at"]<15:return data
+            _CATALOG_LOCK.release()
+    fresh=data and data.get("games") and now-CATALOG_CACHE["at"]<60
+    if fresh:return data
+    if data and now-CATALOG_CACHE["at"]<15:return data
+    if not _CATALOG_LOCK.acquire(blocking=False):
+        return data or {"computing":True,
+            "message":"Counting catalog totals in CardFlow. This can take a minute the first time; jobs keep running."}
     CATALOG_CACHE["running"]=True
     def fetch():
         try:
-            cfg=load_config();server=cfg.get("server_url");token=cfg.get("device_token") or cfg.get("token","")
-            if server and token and "cardflow-beta" in str(server):
-                got=_request(server,"/api/sync-os/stats",token,"POST",{"force":bool(force)},timeout=30)
-                if got and got.get("games"):
-                    merged=_merge_catalog(CATALOG_CACHE["data"],got)
-                    CATALOG_CACHE.update(at=time.time(),data=merged);_save_catalog(merged);return
-                if got and got.get("computing") and not (CATALOG_CACHE["data"] or {}).get("games"):
-                    CATALOG_CACHE.update(at=time.time(),data={"computing":True,
-                        "message":got.get("message") or "Counting catalog totals in CardFlow."});return
-                CATALOG_CACHE["at"]=time.time();return
+            got=_catalog_fetch_locked(force=False)
+            if got and got.get("games"):
+                return
+            if got and got.get("computing") and not (CATALOG_CACHE["data"] or {}).get("games"):
+                CATALOG_CACHE.update(at=time.time(),data={"computing":True,
+                    "message":got.get("message") or "Counting catalog totals in CardFlow."});return
             CATALOG_CACHE["at"]=time.time()  # never blank last good
         except Exception:
             # Keep last good totals; plain note only if we have none.
@@ -706,6 +764,7 @@ def catalog_stats(force=False):
                 CATALOG_CACHE["at"]=time.time()
         finally:
             CATALOG_CACHE["running"]=False
+            _CATALOG_LOCK.release()
     threading.Thread(target=fetch,daemon=True).start()
     return data or {"computing":True,
         "message":"Counting catalog totals in CardFlow. This can take a minute the first time; jobs keep running."}
@@ -748,13 +807,19 @@ button.alt{background:#b7ef35}small{color:#9fc3e0}
 .tiles{display:flex;gap:12px;flex-wrap:wrap}.tile{background:#0d2742;border:1px solid #1d4a73;border-radius:14px;padding:16px;min-width:140px;flex:1}
 .tile .n{font-size:34px;font-weight:800}.tile .l{color:#9fc3e0}
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #1d4a73;text-align:left}</style></head>
-<body><div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><img src="__LOGO__" alt="CardFlow" style="height:64px;width:auto"><h1 style="margin:0">Sync OS</h1></div><p>V0.5.19 Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<body><div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><img src="__LOGO__" alt="CardFlow" style="height:64px;width:auto"><h1 style="margin:0">Sync OS</h1></div><p>V__VERSION__ Alpha · Live CardFlow connection (pair once with the code in CardFlow More/Admin settings) · Prices: TCGCSV feed (refresh every 48h default; age shown; listing prices never auto-changed) · eBay price manual review</p>
+<div class=card id=auth_box style="display:none"><h3>Open Sync OS from START</h3>
+<p>This dashboard needs its private link so other websites cannot control Sync OS.
+Close this tab and double-click <b>START-CARDFLOW-SYNC-OS.bat</b> - it opens the
+dashboard the right way, nothing to type. (Or paste the token from
+<b>sync_os_dashboard_token.txt</b> in the Sync OS folder:)</p>
+<p><input id=auth_token size=48 placeholder="Paste dashboard token"> <button onclick="saveToken()">Use token</button></p></div>
 <div class=card><button onclick="act('start')">Start</button><button onclick="act('pause')">Pause</button>
 <button onclick="act('resume')">Resume</button><button onclick="act('stop')">Stop</button>
 <button class=alt onclick="demo()">Add simulated jobs</button><button onclick="act('retry')">Retry failed</button></div>
 <div class=card><h3>Update</h3>
 <p><small>Checks GitHub for a newer Sync OS. Updating downloads it, backs up this version first, keeps your pairing and card data, and restarts by itself. No more manual ZIP downloads.</small></p>
-<p>You're on <b>V0.5.20 Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
+<p>You're on <b>V__VERSION__ Alpha</b>. <span id=upd_status>Not checked yet.</span></p>
 <button onclick="checkUpdate()">Check for update</button>
 <button class=alt id=upd_btn onclick="applyUpdate()" disabled>Update now</button></div>
 <div class=card><h3>Jobs</h3>
@@ -771,7 +836,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1p
 <div class=card><h3 style="display:inline-block;margin-right:10px">Catalog data (from CardFlow)</h3><button class=alt id=catalog_refresh onclick="refreshCatalog()">Refresh now</button> <small id=catalog_status></small><div id=catalog>Loading catalog…</div></div>
 <div class=card><h3>Activity</h3>
 <p><small>This screen shows the latest 20 lines. Every activity line is saved on this computer, and updating Sync OS keeps the saved log. Download the complete history as one text file:</small></p>
-<p><a href="/api/log/download" download><button class=alt type=button>Download complete activity log</button></a></p>
+<p><button class=alt type=button onclick="downloadLog()">Download complete activity log</button></p>
 <div id=log></div></div>
 <div class=card><h3>Games we cover (top ten) &amp; settings</h3>
 <p><small>All ten games use the same rules. The TCG feed is on for card info and price for every game. Extra backup sources stay off until their rules are checked; that does not change the main rules. Only exception: Yu-Gi-Oh searches by card number first.</small></p>
@@ -781,6 +846,24 @@ __GAME_ROWS__
 <div class=card><h3>Recent jobs</h3><table><thead><tr><th>Card</th><th>Status</th><th>Result</th></tr></thead>
 <tbody id=jobs></tbody></table></div>
 <script>
+// V0.5.22 dashboard token: START opens us as /#token=... (the part
+// after # never leaves this browser). Keep it in this tab's session,
+// strip it from the address bar, send it as a header on every call.
+let TOK=sessionStorage.getItem('sync_os_token')||'';
+let _m=location.hash.match(/token=([^&]+)/);
+if(_m){TOK=decodeURIComponent(_m[1]);sessionStorage.setItem('sync_os_token',TOK);history.replaceState(null,'',location.pathname)}
+const _fetch=window.fetch.bind(window);
+window.fetch=async(u,o={})=>{o.headers={...(o.headers||{}),'X-Sync-OS-Token':TOK};
+ let r=await _fetch(u,o);
+ if(r.status===401){document.getElementById('auth_box').style.display='block'}
+ return r};
+function saveToken(){TOK=document.getElementById('auth_token').value.trim();
+ sessionStorage.setItem('sync_os_token',TOK);location.reload()}
+async function downloadLog(){let r=await fetch('/api/log/download');
+ if(!r.ok){document.getElementById('auth_box').style.display='block';return}
+ let b=await r.blob();let a=document.createElement('a');
+ a.href=URL.createObjectURL(b);a.download='cardflow-sync-os-activity.txt';a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
 async function act(a){await fetch('/api/'+a,{method:'POST'});load()}
 async function demo(){await fetch('/api/demo',{method:'POST'});load()}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -817,14 +900,40 @@ upd_status.textContent=d.error?('Update failed, nothing changed: '+d.error):('Up
 checkUpdate();
 load();setInterval(load,2000)</script></body></html>"""
 # Dashboard game rows come from the one scope list (cardflow_live.GAMES).
+PAGE = PAGE.replace("__VERSION__", VERSION.split()[0])
 PAGE = PAGE.replace("__LOGO__", LOGO_DATA)
 PAGE = PAGE.replace("__GAME_ROWS__", "\n".join(
     f"<tr><td>{g['game']}</td><td>{g['catalog']}</td><td>{g['pricing']}</td></tr>"
     for g in cardflow_live.GAMES))
 
 
+_DASH_TOKEN = None
+def dash_token():
+    global _DASH_TOKEN
+    if _DASH_TOKEN is None:
+        _DASH_TOKEN = dashboard_auth.ensure_token(BASE)
+    return _DASH_TOKEN
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+
+    def _gate(self, need_token=True):
+        """V0.5.22: Host must be this loopback dashboard (DNS
+        rebinding), browser Origin must be this dashboard (CSRF),
+        and every /api/ call except health needs the dashboard
+        token header (other websites/local apps cannot control
+        Sync OS). Returns True when the request may proceed."""
+        if not dashboard_auth.host_ok(self.headers.get("Host"), PORT):
+            self.send_json({"error": "bad host"}, 403); return False
+        if not dashboard_auth.origin_ok(self.headers.get("Origin"), PORT):
+            self.send_json({"error": "bad origin"}, 403); return False
+        if need_token and not dashboard_auth.token_matches(
+                self.headers.get(dashboard_auth.TOKEN_HEADER), dash_token()):
+            self.send_json({"error": "dashboard token needed - open "
+                                     "Sync OS from START-CARDFLOW-SYNC-OS.bat"}, 401)
+            return False
+        return True
 
     def send_json(self, obj, code=200):
         b = json.dumps(obj).encode(); self.send_response(code)
@@ -833,6 +942,15 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = urlparse(self.path).path
+        if p == "/api/health":
+            if not self._gate(need_token=False): return
+            cfg = load_config()
+            return self.send_json({"ok": True, "version": VERSION,
+                                   "mode": CONN["mode"] or cfg.get("mode") or None})
+        if p.startswith("/api/"):
+            if not self._gate(): return
+        elif not self._gate(need_token=False):
+            return
         if p == "/api/stats": return self.send_json(stats())
         if p in ("/api/log/download", "/activity-log.txt"):
             b = activity_log_text().encode("utf-8")
@@ -848,17 +966,19 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/update/check":
             try: return self.send_json(updater.check_latest())
             except Exception as e: return self.send_json({"error": str(e)})
-        if p == "/api/health":
-            cfg = load_config()
-            return self.send_json({"ok": True, "version": VERSION,
-                                   "mode": CONN["mode"] or cfg.get("mode") or None})
         b = PAGE.encode(); self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def do_POST(self):
         p = urlparse(self.path).path
-        length = int(self.headers.get("Content-Length") or 0)
+        if not self._gate(): return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            return self.send_json({"error": "bad content length"}, 400)
+        if length > 1024 * 1024:
+            return self.send_json({"error": "request too large"}, 413)
         body = self.rfile.read(length) if length else b"{}"
         try: data = json.loads(body or b"{}")
         except Exception: data = {}
@@ -904,7 +1024,10 @@ def main():
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=client_loop, daemon=True).start()
     cfg = load_config()
-    print(f"CardFlow Sync OS {VERSION} dashboard: http://localhost:{PORT}")
+    dash_token()  # create the token file before START opens the page
+    print(f"CardFlow Sync OS {VERSION} dashboard: http://127.0.0.1:{PORT} "
+          "(open it from START-CARDFLOW-SYNC-OS.bat - it uses the "
+          "private dashboard link automatically)")
     if cfg.get("server_url") and cfg.get("device_token"):
         label = "Live CardFlow" if cfg.get("mode") == "live" else "Test server"
         print(f"{label}: {cfg['server_url']} (polling)")

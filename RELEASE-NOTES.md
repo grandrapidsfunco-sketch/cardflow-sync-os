@@ -1,3 +1,31 @@
+# V0.5.22 Alpha — Security audit fixes (2026-12-22)
+
+- **Dashboard locked to you:** the local dashboard now needs its private
+  token (START opens it automatically with the private link - nothing to
+  type; always open from START-CARDFLOW-SYNC-OS.bat, not an old bookmark).
+  Other websites can no longer pause Sync OS, add jobs, download the log,
+  or trigger an update. Host/Origin checks block DNS-rebinding/CSRF.
+- **Token only to real CardFlow:** the pairing code/device token are sent
+  only to https://cardflow-beta-production.up.railway.app exactly; any
+  other configured address (or a redirect) is refused before sending.
+- **Safer updates:** an update ZIP must be strictly newer than installed
+  (no downgrade/same version), match the version Check showed, pass
+  download/ZIP/file size caps and path checks, and only one update runs
+  at a time. Pairing, database, logs, and the dashboard token are kept.
+- **Catalog refresh lock:** Refresh now and the background refresh can no
+  longer race/overwrite each other.
+- **Stale prices stay honest:** a price past its refresh window is flagged
+  stale with its original collected date preserved (top-level
+  price_stale/price_collected_date too); a failed refresh never re-dates it.
+- Version numbers aligned everywhere at 0.5.22.
+- Get it the normal way: dashboard Update card -> Check for update -> Update now.
+
+# V0.5.21 Alpha — Catalog Refresh now waits for the recount (2026-12-22)
+
+- **Refresh now** waits for CardFlow's forced recount and returns the new
+  numbers (before, the page reloaded instantly with the old numbers).
+- Get it the normal way: dashboard Update card -> Check for update -> Update now.
+
 # V0.5.20 Alpha — Catalog Refresh now button (2026-12-22)
 
 - **Refresh now** button next to the Catalog data title: forces a fresh catalog count from CardFlow right away (bypasses the 15-minute stats cache) so the vs-yesterday comparison updates immediately instead of waiting for the daily refresh.

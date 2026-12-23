@@ -121,7 +121,8 @@ assert pricing.refresh_window("manual") is None
 def dead(req, timeout=20): raise OSError("down")
 r = pricing.lookup_price({**BOLT, "price_refresh": "manual"}, db,
                          opener=dead, now=T0 + 30 * 86400)
-assert r["found"] and r["cached"] and not r["stale"], r  # manual: retained, age shown
+assert r["found"] and r["cached"] and r["stale"], r  # manual 30d: retained, flagged stale, date preserved
+assert r["price_collected_at"] == T0 and r["price_collected_date"], r
 assert "30" in r["price_age"], r
 
 # 7. Unavailable refresh retains last price + age, stale flagged

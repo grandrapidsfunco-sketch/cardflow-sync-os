@@ -9,6 +9,8 @@ keep it private, never commit it to GitHub.
 """
 import argparse, getpass, json, os, sys, urllib.request, urllib.error
 
+import cardflow_live
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -17,6 +19,10 @@ def main():
     ap.add_argument("--server", default="http://localhost:8766")
     ap.add_argument("--name", default="Dustin-PC")
     args = ap.parse_args()
+    if not cardflow_live.is_loopback_url(args.server):
+        print("Refusing: the test admin key only goes to a loopback "
+              f"test server (got {args.server}). Nothing was sent.")
+        sys.exit(1)
     admin_key = os.environ.get("SYNC_OS_TEST_ADMIN_KEY")
     if not admin_key:
         _kf = os.path.join(BASE, "local_test_key.txt")

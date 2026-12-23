@@ -41,7 +41,7 @@ elapsed = time.time() - t0
 rate = total_cards / elapsed * 60
 print(f"rounds={rounds} cards={total_cards} elapsed={elapsed:.2f}s rate={rate:.0f}/min stalls={stalls}")
 assert stalls == 0 and total_cards >= 10000 and rate > 1000
-assert sync_os.cycle_wait(0) == 0.5
+assert sync_os.cycle_wait(0) == 2
 assert sync_os.CLAIM_CARDS == 2000 and sync_os.WORKERS == 24
 # stats merge never blanks
 old = {"games": [{"game": "Lorcana", "cards": 5000, "photos": 4900, "prices": 4800}],

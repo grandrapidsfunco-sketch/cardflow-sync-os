@@ -29,10 +29,10 @@ Terms/format checked 2026-12-22, see SOURCE-REGISTRY.md:
   (Browse API needs approved production access + keyset). Flagged manual
   review; eBay is never scraped.
 """
-import json, re, sqlite3, threading, time, urllib.request, urllib.error
+import datetime, json, re, sqlite3, threading, time, urllib.request, urllib.error
 
-VERSION = "0.5.1"
-USER_AGENT = "CardFlowSyncOS/0.5.1 (Grand Rapids Fun Co.; pricing lookup)"
+VERSION = "0.5.22"
+USER_AGENT = "CardFlowSyncOS/0.5.22 (Grand Rapids Fun Co.; pricing lookup)"
 BASE = "https://tcgcsv.com"
 MIN_GAP = 0.1          # docs: include time.sleep(100ms) in update loop
 FEED_CACHE_S = 24 * 3600
@@ -278,7 +278,24 @@ def _ebay_manual():
                     "never scraped."}
 
 
+def _price_date(collected_at):
+    try:
+        return datetime.datetime.fromtimestamp(
+            collected_at, datetime.timezone.utc).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
 def _result(row, cached, stale=False, now=None, policy=None):
+    # V0.5.22: stale is a fact about the price's age, not just about a
+    # failed refresh. Past its refresh window (or, manual-only, past
+    # 7 days) the price is flagged stale and its ORIGINAL collected
+    # date is preserved - a failed/manual refresh never re-dates it.
+    now = now or time.time()
+    collected = row["collected_at"] or 0
+    age_s = max(0, now - collected)
+    window = refresh_window(policy)
+    stale = bool(stale or age_s > (window if window else 7 * 86400))
     return {"found": True, "cached": cached, "stale": stale,
             "market_price": row["market_price"], "low_price": row["low_price"],
             "mid_price": row["mid_price"], "currency": "USD",
@@ -294,18 +311,22 @@ def _result(row, cached, stale=False, now=None, policy=None):
                 "TCGCSV imageUrl reference only - rights not verified for "
                 "download/store/display; verify before display",
             "feed_updated": row["feed_updated"],
-            "collected_at": row["collected_at"],
-            "age_days": round(((now or time.time()) - row["collected_at"]) / 86400, 2),
-            "price_age": age_label(row["collected_at"], now),
-            "price_age_hours": round(((now or time.time()) - row["collected_at"]) / 3600, 2),
+            "price_as_of": row["feed_updated"],
+            "collected_at": collected,
+            "price_collected_at": collected,
+            "price_collected_date": _price_date(collected),
+            "age_days": round(age_s / 86400, 2),
+            "price_age": age_label(collected, now),
+            "price_age_hours": round(age_s / 3600, 2),
             "refresh_policy": policy or DEFAULT_REFRESH_POLICY,
-            "refresh_due_at": (row["collected_at"] + refresh_window(policy)
-                               if refresh_window(policy) else None),
+            "refresh_due_at": (collected + window if window else None),
             "listing_price_action": "none - refreshed market prices never "
                                     "auto-revise live listing prices",
-            **({"note": "Price is over 7 days old and refresh failed - "
-                        "last known price kept, flagged stale (" + age_label(row["collected_at"], now) +
-                        "), verify before listing."} if stale else {}),
+            **({"note": "Price is stale: collected " + _price_date(collected) +
+                        " (" + age_label(collected, now) + " ago), past its "
+                        "refresh window - last known price kept with its "
+                        "original date, verify before listing."}
+               if stale else {}),
             "ebay": _ebay_manual()}
 
 

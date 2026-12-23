@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live CardFlow connection for Sync OS (V0.5.19).
+"""Live CardFlow connection for Sync OS (V0.5.22).
 
 Server contract (cardflow-beta V0.12.386):
   POST {LIVE_URL}/api/sync-os/pair      {code, name} -> {device_id, token, owner}
@@ -12,9 +12,58 @@ on this computer. The returned device token is saved in a gitignored local
 config file. No admin keys, ever. The isolated test mode does not use this
 module's live endpoints.
 """
-import json, os, urllib.error, urllib.request
+import json, os, urllib.error, urllib.parse, urllib.request
 
-VERSION = "0.5.19"
+VERSION = "0.5.22"
+# The pairing code and device token may ONLY ever be sent to this exact
+# HTTPS host (V0.5.22 audit fix). A config/env/CLI server URL pointing
+# anywhere else - plain HTTP, a look-alike subdomain, userinfo tricks,
+# another port - is refused before anything is sent. Tests may add a
+# loopback host to this set in-process; production never does.
+ALLOWED_LIVE_HOSTS = {"cardflow-beta-production.up.railway.app"}
+
+
+def is_allowed_live_url(url):
+    try:
+        u = urllib.parse.urlparse(str(url or ""))
+        port = u.port
+    except Exception:
+        return False
+    host = (u.hostname or "").lower()
+    if host not in ALLOWED_LIVE_HOSTS:
+        return False
+    if u.username or u.password or u.query or u.fragment:
+        return False
+    if u.path not in ("", "/"):
+        return False
+    if host in ("127.0.0.1", "localhost", "::1"):  # test seam only
+        return u.scheme in ("http", "https")
+    return u.scheme == "https" and port in (None, 443)
+
+
+def is_loopback_url(url):
+    """Isolated test server only: loopback name, http/https, no userinfo."""
+    try:
+        u = urllib.parse.urlparse(str(url or ""))
+        _ = u.port
+    except Exception:
+        return False
+    return (u.scheme in ("http", "https")
+            and (u.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+            and not u.username and not u.password)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    # urllib would happily re-send the Authorization header to whatever
+    # host a redirect names. The CardFlow API never redirects: refuse.
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(newurl, code,
+                                     "redirect refused", headers, fp)
+
+
+def urlopen_no_redirect(req, timeout=15):
+    return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
+
 LIVE_URL = os.environ.get(
     "SYNC_OS_LIVE_URL",
     "https://cardflow-beta-production.up.railway.app").rstrip("/")
@@ -87,17 +136,22 @@ def friendly_error(status, obj=None, action="pair"):
 
 def _call(server, path, method="POST", data=None, token=None, timeout=15):
     """Return (status, json_obj). status None = could not reach server."""
-    req = urllib.request.Request(server.rstrip("/") + path, method=method)
+    if not is_allowed_live_url(server):
+        raise ValueError(
+            "Refusing to send the pairing code/device token anywhere "
+            "except https://cardflow-beta-production.up.railway.app "
+            f"(got {server!r}). Nothing was sent.")
+    body = json.dumps(data).encode() if data is not None else None
+    req = urllib.request.Request(server.rstrip("/") + path, method=method,
+                                 data=body)
     req.add_header("User-Agent", USER_AGENT)
     req.add_header("Accept", "application/json")
     if token:
         req.add_header("Authorization", "Bearer " + token)
-    body = None
     if data is not None:
-        body = json.dumps(data).encode()
         req.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(req, data=body, timeout=timeout) as r:
+        with urlopen_no_redirect(req, timeout=timeout) as r:
             return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
@@ -112,6 +166,13 @@ def pair(code, name="Dustin-PC", server=None):
     """Exchange a one-time pairing code for a device token.
     Returns the live config dict to save. Raises PairError (plain words)."""
     server = (server or LIVE_URL).rstrip("/")
+    if not is_allowed_live_url(server):
+        raise PairError(
+            "Sync OS will only pair with the real CardFlow address "
+            "(https://cardflow-beta-production.up.railway.app). The "
+            f"configured address ({server}) is not that, so no pairing "
+            "code was sent. Remove any SYNC_OS_LIVE_URL / --server-url "
+            "override and double-click START again.")
     code = str(code or "").strip()
     if not code:
         raise PairError("No pairing code typed. Get one in CardFlow "
@@ -136,15 +197,20 @@ def pair(code, name="Dustin-PC", server=None):
 
 
 def heartbeat(cfg, server=None):
-    """(status, obj) for the saved live token. 200 = sign-in still good."""
-    return _call(server or cfg.get("server_url") or LIVE_URL,
+    """(status, obj) for the saved live token. 200 = sign-in still good.
+    A non-CardFlow address returns (None, {error}) and sends nothing."""
+    target = server or cfg.get("server_url") or LIVE_URL
+    if not is_allowed_live_url(target):
+        return None, {"error": "server address is not the real CardFlow "
+                               "HTTPS address; token not sent"}
+    return _call(target,
                  "/api/sync-os/heartbeat", data={},
                  token=cfg.get("device_token") or cfg.get("token") or "")
 
 
 def is_live_config(cfg):
     return bool(cfg and cfg.get("mode") == "live"
-                and cfg.get("server_url")
+                and is_allowed_live_url(cfg.get("server_url"))
                 and (cfg.get("device_token") or cfg.get("token")))
 
 

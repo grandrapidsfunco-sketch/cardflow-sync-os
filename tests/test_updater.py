@@ -9,6 +9,9 @@ def make_zip(version, extra=None, bad=False):
         z.writestr("cardflow-sync-os-main/sync_os.py",
                    f'VERSION = "{version} Alpha"\n' + ("def broken(:\n" if bad else ""))
         z.writestr("cardflow-sync-os-main/updater.py", "# updater\n")
+        z.writestr("cardflow-sync-os-main/cardflow_live.py", "# live\n")
+        z.writestr("cardflow-sync-os-main/dashboard_auth.py", "# auth\n")
+        z.writestr("cardflow-sync-os-main/start_all.py", "# start\n")
         z.writestr("cardflow-sync-os-main/sync_os_live_config.json", '{"token":"EVIL"}')
         z.writestr("cardflow-sync-os-main/sync_os.db", "EVILDB")
         for k, v in (extra or {}).items():
@@ -34,13 +37,13 @@ with tempfile.TemporaryDirectory() as base:
     assert open(os.path.join(base, "newfile.txt")).read() == "hi"
     # bad zip: rejected before touching anything
     try:
-        updater.apply_zip(base, make_zip("0.5.16", bad=True)); assert False
+        updater.apply_zip(base, make_zip("0.5.17", bad=True)); assert False
     except SyntaxError:
         pass
     assert "0.5.15" in open(os.path.join(base, "sync_os.py")).read()
     # zip-slip rejected + rollback
     try:
-        updater.apply_zip(base, make_zip("0.5.16", {"../evil.txt": "x"})); assert False
+        updater.apply_zip(base, make_zip("0.5.17", {"../evil.txt": "x"})); assert False
     except ValueError:
         pass
     assert not os.path.exists(os.path.join(os.path.dirname(base), "evil.txt"))

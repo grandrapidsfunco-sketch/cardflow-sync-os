@@ -113,7 +113,7 @@ def check_image_link(url, opener=None, timeout=10):
     for method in ("HEAD", "GET"):
         req = urllib.request.Request(url, method=method)
         req.add_header("User-Agent",
-                       "CardFlowSyncOS/0.5.1 (Grand Rapids Fun Co.; image link check)")
+                       "CardFlowSyncOS/0.5.22 (Grand Rapids Fun Co.; image link check)")
         if method == "GET":
             req.add_header("Range", "bytes=0-0")
         try:
