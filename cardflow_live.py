@@ -14,7 +14,7 @@ module's live endpoints.
 """
 import json, os, urllib.error, urllib.parse, urllib.request
 
-VERSION = "0.5.24"
+VERSION = "0.5.26"
 # The pairing code and device token may ONLY ever be sent to this exact
 # HTTPS host (V0.5.22 audit fix). A config/env/CLI server URL pointing
 # anywhere else - plain HTTP, a look-alike subdomain, userinfo tricks,

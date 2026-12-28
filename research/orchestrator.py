@@ -39,6 +39,7 @@ def _db_init(c):
 
 
 _FINISH_ALIASES = {"normal": "nonfoil", "regular": "nonfoil",
+                   "holo": "holofoil",
                    "reverseholo": "reverseholofoil", "etched": "etchedfoil"}
 
 

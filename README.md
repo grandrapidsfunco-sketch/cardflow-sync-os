@@ -1,4 +1,4 @@
-# CardFlow Sync OS — V0.5.25 Alpha (live CardFlow)
+# CardFlow Sync OS — V0.5.26 Alpha (live CardFlow)
 
 **Live connection:** Sync OS pairs once with live CardFlow
 (`https://cardflow-beta-production.up.railway.app/api/sync-os/*`, server
@@ -24,9 +24,12 @@ live from the feed 2026-12-22: Pokemon 3, Magic 1, Yu-Gi-Oh 2, One Piece
 Wars Unlimited 79, Dragon Ball 80 = Fusion World; Dragon Ball Masters 27
 only when named explicitly). Same catalog + pricing rules for every game.
 
-Prices refresh every **48 hours by default** (24h/48h/72h/7d/manual),
-owned/listed first, bulk set files; unavailable refresh keeps the last
-known price with its **age shown**; a refreshed market price **never
+Sync OS fills the **cloud catalog** with catalog-gap research.
+Submitted and saved cards identify, price, and refresh from that
+cloud catalog in CardFlow; they are not sent back to this computer.
+Catalog prices refresh every **48 hours by default**
+(24h/48h/72h/7d/manual); unavailable refresh keeps the last known
+price with its **age shown**; a refreshed market price **never
 auto-changes a live listing price**. Market price is Near Mint only (no
 condition split in the feed; other conditions flag manual review).
 eBay lowest Buy It Now + shipping flags manual review (no approved eBay
