@@ -31,7 +31,7 @@ Terms/format checked 2026-12-22, see SOURCE-REGISTRY.md:
 """
 import datetime, json, re, sqlite3, threading, time, urllib.request, urllib.error
 
-VERSION = "0.5.24"
+VERSION = "0.5.26"
 USER_AGENT = "CardFlowSyncOS/0.5.24 (Grand Rapids Fun Co.; pricing lookup)"
 BASE = "https://tcgcsv.com"
 MIN_GAP = 0.1          # docs: include time.sleep(100ms) in update loop

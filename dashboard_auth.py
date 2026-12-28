@@ -30,7 +30,7 @@ import os
 import secrets
 import urllib.parse
 
-VERSION = "0.5.24"
+VERSION = "0.5.26"
 TOKEN_FILE = "sync_os_dashboard_token.txt"
 TOKEN_HEADER = "X-Sync-OS-Token"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}

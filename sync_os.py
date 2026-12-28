@@ -21,7 +21,7 @@ import cardflow_live
 import dashboard_auth
 import updater
 
-VERSION = "0.5.25 Alpha"
+VERSION = "0.5.26 Alpha"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SYNC_OS_DB", os.path.join(BASE, "sync_os.db"))
 CONFIG_PATH = os.environ.get("SYNC_OS_CONFIG", os.path.join(BASE, "sync_os_config.json"))

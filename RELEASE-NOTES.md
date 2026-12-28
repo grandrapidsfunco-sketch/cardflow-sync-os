@@ -1,3 +1,16 @@
+# V0.5.26 Alpha — Holo catalog research fix (2026-12-28)
+
+- **Pokémon Holo catalog-gap jobs verify again:** the research finish
+  check now treats the app's `Holo` and the feed's `Holofoil` as the
+  same physical finish, matching the pricing lookup. Reverse Holo
+  remains a different finish.
+- **Cloud-first saved cards:** CardFlow V0.12.678 keeps submitted and
+  saved-card missing information and price refresh in the cloud.
+  Sync OS remains catalog-gap research that fills the cloud catalog.
+- **PC update still required:** this fix reaches Dustin's computer
+  only after Sync OS is updated to V0.5.26 Alpha there. The CardFlow
+  server deploy alone does not change the installed PC program.
+
 # V0.5.25 Alpha — Cards processed today tile (2026-12-23)
 
 - **New Jobs tiles:** Cards processed today + Jobs done today, beside lifetime Total cards processed. Today counts reset at midnight Eastern (America/New_York), persist across restart/update, and restore from CardFlow server today-counts when higher. Lifetime totals never reset.

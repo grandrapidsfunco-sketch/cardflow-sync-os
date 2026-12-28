@@ -22,7 +22,7 @@ import argparse, json, os, secrets, subprocess, sys, time, urllib.error, urllib.
 import cardflow_live
 import dashboard_auth
 
-VERSION = "0.5.24"
+VERSION = "0.5.26"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 KEY_PATH = os.environ.get("SYNC_OS_LOCAL_TEST_KEY_FILE",
